@@ -1,5 +1,6 @@
 import { SpeciesId } from '../data/species';
 import { drawSprite, Sprite } from './sprite';
+import { S } from './hires';
 import { SPARROW, GECKO, SNAIL, FROG, OWL, FAIRY, MUSH } from './sprites';
 
 const L = 36;
@@ -94,22 +95,52 @@ function drawIcon(id: SpeciesId, g: CanvasRenderingContext2D) {
   }
 }
 
-/** 図鑑用アイコン。silhouette 指定で影絵表示 */
-export function speciesIcon(id: SpeciesId, scale = 3, silhouette?: string): HTMLCanvasElement {
+export interface SpeciesIconArt { cv: HTMLCanvasElement; w: number; h: number }
+
+/**
+ * 図鑑用アイコン。窓の画面と同じ描画関数 (1 ドット = 論理 1px + Scale2x の S 倍密度) で描き、
+ * 余白を切り詰めて返す。cv は S 倍密度、w,h は論理 (ドット) サイズ。silhouette 指定で影絵表示。
+ * 表示側は w*k, h*k px (k は 2 の倍数なら 1 ドットが整数 px) で貼る。
+ */
+export function speciesIcon(id: SpeciesId, silhouette?: string, pad = 1): SpeciesIconArt {
   const tmp = document.createElement('canvas');
-  tmp.width = tmp.height = L;
-  const g = tmp.getContext('2d')!;
+  tmp.width = tmp.height = L * S;
+  const g = tmp.getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingEnabled = false;
+  g.scale(S, S);
   drawIcon(id, g);
   if (silhouette) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-in';
     g.fillStyle = silhouette;
-    g.fillRect(0, 0, L, L);
+    g.fillRect(0, 0, tmp.width, tmp.height);
+    g.globalCompositeOperation = 'source-over';
   }
+  return cropOpaque(tmp, pad);
+}
+
+/** S 倍密度キャンバスの不透明部分を (ドット単位で) 余白つきに切り詰める */
+export function cropOpaque(src: HTMLCanvasElement, pad = 1): SpeciesIconArt {
+  const W = src.width, H = src.height;
+  const d = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, W, H).data;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) { x0 = y0 = 0; x1 = W - 1; y1 = H - 1; }
+  const LW = W / S, LH = H / S;
+  const dx0 = Math.max(0, Math.floor(x0 / S) - pad), dy0 = Math.max(0, Math.floor(y0 / S) - pad);
+  const dx1 = Math.min(LW, Math.floor(x1 / S) + 1 + pad), dy1 = Math.min(LH, Math.floor(y1 / S) + 1 + pad);
+  const w = dx1 - dx0, h = dy1 - dy0;
   const out = document.createElement('canvas');
-  out.width = out.height = L * scale;
+  out.width = w * S; out.height = h * S;
   const o = out.getContext('2d')!;
   o.imageSmoothingEnabled = false;
-  o.drawImage(tmp, 0, 0, L * scale, L * scale);
-  return out;
+  o.drawImage(src, dx0 * S, dy0 * S, w * S, h * S, 0, 0, w * S, h * S);
+  return { cv: out, w, h };
+}
+
+/** 1 ドットが整数 CSS px になる倍率 (2 の倍数) を、枠に収まる最大で選ぶ。収まらなければ小数 */
+export function crispK(w: number, h: number, maxW: number, maxH: number, maxK = 4): number {
+  const fit = Math.min(maxW / w, maxH / h);
+  for (let k = maxK; k >= 2; k -= 2) if (k <= fit) return k;
+  return Math.min(maxK, fit);
 }

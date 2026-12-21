@@ -1,6 +1,6 @@
 import { SPECIES, Species } from '../data/species';
 import { SaveData, LocalDiscovery } from '../storage';
-import { speciesIcon } from '../gfx/icons';
+import { speciesIcon, crispK } from '../gfx/icons';
 import { PREFECTURES, Prefecture, LocalPart, PART_LABEL } from '../data/prefectureData';
 import { localIcon } from '../gfx/localicons';
 
@@ -54,7 +54,11 @@ export function createNotebook(root: HTMLElement, getSave: () => SaveData, getPr
       card.className = `nb-card ${d ? 'found' : 'unknown'} ${tierClass(s)}`;
       const ico = document.createElement('div');
       ico.className = 'nb-ico';
-      ico.appendChild(speciesIcon(s.id, 3, d ? undefined : '#4a3626'));
+      const art = speciesIcon(s.id, d ? undefined : '#4a3626');
+      const kk = crispK(art.w, art.h, 104, 104, 4);
+      art.cv.style.width = `${Math.round(art.w * kk)}px`; art.cv.style.height = `${Math.round(art.h * kk)}px`;
+      art.cv.dataset.k = String(kk); art.cv.dataset.w = String(art.w); art.cv.dataset.h = String(art.h);
+      ico.appendChild(art.cv);
       const txt = document.createElement('div');
       txt.className = 'nb-txt';
       if (d) {
@@ -83,7 +87,7 @@ export function createNotebook(root: HTMLElement, getSave: () => SaveData, getPr
     const ic = localIcon(p, part, d ? undefined : '#4a3626');
     const box = document.createElement('div');
     box.className = 'nb-sico';
-    const k = Math.min(3, 96 / ic.w, 72 / ic.h);
+    const k = crispK(ic.w, ic.h, 96, 72, 4);
     ic.cv.style.width = `${Math.round(ic.w * k)}px`; ic.cv.style.height = `${Math.round(ic.h * k)}px`;
     box.appendChild(ic.cv);
     const t = document.createElement('div');

@@ -3,6 +3,7 @@ import { renderLandmark, landmarkBox } from './landmarkRender';
 import { creatureBox, renderCreature } from './creatureRender';
 import { bakePlant, FW, FH, FAX, FAY } from './flora';
 import { S } from './hires';
+import { cropOpaque } from './icons';
 
 const ID = (h: string) => h;
 
@@ -44,5 +45,6 @@ export function localIcon(p: Prefecture, part: LocalPart, silhouette?: string, o
     const art = bakePlant(p.plant, col, true, p.code);
     g.drawImage(art.cv, w / 2 - FAX, h - 3 - FAY, FW, FH);
   }
-  return { cv, w, h };
+  const c = cropOpaque(cv, 2);
+  return { cv: c.cv, w: c.w, h: c.h };
 }
