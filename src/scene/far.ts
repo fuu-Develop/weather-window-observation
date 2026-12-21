@@ -1,11 +1,10 @@
 import { FrameCtx, BW, HORIZON } from './core';
 import { RGB, clamp, hash, hash2, hex, mixRGB, mulberry32, noise1, rgbStr, smooth } from '../util';
 import { GL } from './core';
-import { drawLandmark } from '../gfx/localart';
+import { renderLandmark, LMW, LMH } from '../gfx/landmarkRender';
 import { LM_X, LM_BASE } from './local';
 import { S, hiCanvas, blit, scale2x } from '../gfx/hires';
 
-const LMW = 240, LMH = 150;
 const mul = (c: RGB, m: RGB): RGB => [c[0] * m[0], c[1] * m[1], c[2] * m[2]];
 
 /* ───────── 雲 ───────── */
@@ -237,16 +236,15 @@ export function drawFar(f: FrameCtx) {
       }
       c.globalAlpha = 1;
     }
-    // ご当地ランドマーク (空気遠近法で空の色に少しなじませる)
+    // ご当地ランドマーク: 空気遠近法 (空の地平色へ溶かし、足もとほど霞む)
     if (f.pref) {
-      const toneMix = (h: string) => rgbStr(mixRGB(mul(hex(h), sky.amb), sky.hor, 0.22));
-      // 1x で描いて Scale2x (斜めの階段を滑らかに) → 細い線がシャープに見える
+      const toneMix = (h: string) => rgbStr(mixRGB(mul(hex(h), sky.amb), sky.hor, 0.2));
       f.pref.landmarks.forEach((l, i) => {
-        const t1 = document.createElement('canvas'); t1.width = LMW; t1.height = LMH;
-        const tg = t1.getContext('2d')!;
-        drawLandmark(tg, toneMix, l, LMW / 2, LMH - 14, { night: sky.night });
-        const big = scale2x(t1);
-        c.drawImage(big, (LM_X[i] ?? LM_X[1]) - LMW / 2, LM_BASE - (LMH - 14), LMW, LMH);
+        const big = l.type === 'mountain';
+        renderLandmark(c, toneMix, l, LM_X[i] ?? LM_X[1], LM_BASE, {
+          night: sky.night, pref: f.pref!.code,
+          haze: { rgb: sky.hor, top: big ? 0.1 : 0.08, bot: big ? 0.4 : 0.3 },
+        });
       });
     }
   }

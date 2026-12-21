@@ -2,9 +2,21 @@ import { FrameCtx, HORIZON } from './core';
 import { Creature, Rect, Slot, hooks } from './creatures';
 import { SpeciesId } from '../data/species';
 import { Prefecture, LandmarkSpec, LocalPart } from '../data/prefectureData';
-import { drawCreature, creatureBox, drawPlant, plantBox, landmarkBox, Pose } from '../gfx/localart';
+import type { Pose } from '../gfx/localart';
+import { landmarkBox } from '../gfx/landmarkRender';
+import { creatureBox, renderCreature } from '../gfx/creatureRender';
+import { bakePlant, plantBox, FW, FH, FAX, FAY, PlantArt } from '../gfx/flora';
+import { gradeLight, lightKey, Light } from '../gfx/grade';
 import { clamp } from '../util';
-import { drawSmooth } from '../gfx/hires';
+import { S } from '../gfx/hires';
+
+/** 時間帯・天気の光 (なじませ用) */
+function lightOf(f: FrameCtx): Light {
+  return { hor: f.sky.hor, night: f.sky.night, elev: f.sky.elev, dawn: f.sky.dawn, daylight: f.sky.daylight, rain: f.vis.rain, fog: f.vis.fog, gray: f.vis.gray };
+}
+
+const WCW = 110, WCH = 84, WAX = 55, WAY = 68;      // 生き物の作業キャンバス (論理サイズ / 接地点)
+let wc: HTMLCanvasElement | null = null;
 
 /** ご当地ランドマークを遠景に置く x (1つ目 / 2つ目) */
 export const LM_X = [118, 218];
@@ -96,11 +108,25 @@ export class LocalCreature extends Creature {
     }
     const b = this.box;
     const yy = y + (this.tpl === 'shade' ? Math.round(Math.sin(t * 1.2)) : 0);
-    const M = 14;
-    drawSmooth(g, this.x - b.w / 2 - M, yy - b.h - M, b.w + M * 2, b.h + M * 2, (tg) => drawCreature(tg, (h) => f.ot.c(h), this.pref.creature, this.x, yy, pose));
+    const sp = this.pref.creature;
+    const flying = this.tpl === 'seabird';
+    if (!wc) { wc = document.createElement('canvas'); wc.width = WCW * S; wc.height = WCH * S; }
+    const w = wc.getContext('2d')!;
+    w.setTransform(1, 0, 0, 1, 0, 0); w.clearRect(0, 0, wc.width, wc.height);
+    w.setTransform(S, 0, 0, S, 0, 0);
+    w.imageSmoothingEnabled = false;
+    renderCreature(w, (h) => f.ot.c(h), sp, WAX, flying ? WAY - 24 : WAY, pose);
+    gradeLight(w, WCW, WCH, lightOf(f));
+    // 接地の影 (空を飛ぶものは落とさない)。太陽の反対側へ少しのびる
+    if (!flying && this.tpl !== 'shade') {
+      const sd = f.sky.dawn ? 1 : -1, len = clamp(1 - f.sky.elev, 0.3, 1) * 0.35;
+      g.save(); g.globalAlpha = a * (0.16 + 0.14 * clamp(f.sky.daylight, 0, 1) * (1 - f.vis.gray * 0.6));
+      g.fillStyle = 'rgb(24,34,52)';
+      g.beginPath(); g.ellipse(this.x + sd * b.w * len * 0.35, y + 0.4, b.w * (0.3 + len * 0.35), 1.7, 0, 0, Math.PI * 2); g.fill(); g.restore();
+    }
+    g.drawImage(wc, this.x - WAX, yy - (flying ? WAY - 24 : WAY), WCW, WCH);
     g.globalAlpha = 1;
-    const bx = this.tpl === 'seabird' ? this.x - b.w / 2 : this.x - b.w / 2;
-    this.rects = [{ x: bx, y: y - b.h + (this.tpl === 'seabird' ? b.h / 2 : 0), w: b.w, h: b.h }];
+    this.rects = [{ x: this.x - b.w / 2, y: y - b.h + (flying ? b.h / 2 : 0), w: b.w, h: b.h }];
   }
 }
 
@@ -108,6 +134,7 @@ export class LocalPlant extends Creature {
   id: SpeciesId = 'clover'; slot: Slot;
   local: { code: number; part: LocalPart };
   x: number; base: number;
+  private art: PlantArt | null = null; private artKey = '';
   constructor(public pref: Prefecture) {
     super();
     this.local = { code: pref.code, part: 'plant' };
@@ -138,8 +165,21 @@ export class LocalPlant extends Creature {
       g.fillStyle = bg; g.beginPath(); g.moveTo(cx - 6.5, b - 8); g.lineTo(cx + 7.5, b - 8); g.lineTo(cx + 4.6, b); g.lineTo(cx - 3.6, b); g.closePath(); g.fill();
     }
     const b = plantBox(s);
-    const M = 12;
-    drawSmooth(g, this.x - b.w / 2 - M, this.base - b.h - M, b.w + M * 2, b.h + M * 2 + 4, (tg) => drawPlant(tg, (h) => T.c(h), s, this.x, this.base, t, bloom, f.vis.wind));
+    const key = `${bloom}|${T.key}|${pot ? 'in' : lightKey(lightOf(f))}`;
+    if (!this.art || key !== this.artKey) {
+      this.artKey = key;
+      this.art = bakePlant(s, (h) => T.c(h), bloom, this.pref.code);
+      if (!pot) { const w = this.art.cv.getContext('2d')!; gradeLight(w, FW, FH, lightOf(f)); }
+    }
+    // 風にゆれる: 根元を支点に上へいくほど横へずらす (傾き)
+    const sway = Math.sin(t * 1.5 + this.pref.code) * 0.5 + f.vis.wind * 0.9 * Math.sin(t * 2.3 + 1.3) + f.vis.wind * 0.5;
+    const kx = (sway * 0.012) * (pot ? 0.7 : 1);
+    g.save();
+    g.translate(this.x, this.base);
+    g.transform(1, 0, kx * 4, 1, 0, 0);
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(this.art.cv, -FAX, -FAY, FW, FH);
+    g.restore();
     g.globalAlpha = 1;
     this.rects = [{ x: this.x - b.w / 2, y: this.base - b.h, w: b.w, h: b.h }];
   }
