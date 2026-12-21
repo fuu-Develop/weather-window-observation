@@ -46,7 +46,7 @@ export async function makePolaroid(src: HTMLCanvasElement, info: SnapInfo): Prom
   return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'));
 }
 
-/** 画像を確認できるプレビューを出し、保存 (ダウンロード) / 共有 / 長押し保存ができるようにする */
+/** 画像のプレビューを出す。ファイル共有に対応した端末(スマホ)は「写真に保存 / 共有」、それ以外(PC)は「画像を保存」(PNGダウンロード) */
 export function showSnapshot(blob: Blob, info: SnapInfo, onClose: () => void) {
   const d = info.date;
   const name = `kokodake-no-mado_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.png`;
@@ -58,10 +58,8 @@ export function showSnapshot(blob: Blob, info: SnapInfo, onClose: () => void) {
   wrap.innerHTML = `
     <div class="snap-card" role="dialog" aria-modal="true" aria-label="いまの窓の画像">
       <img class="snap-img" alt="いまの窓のポラロイド写真" />
-      <p class="snap-note">スマホでは画像を長押しして保存もできます</p>
       <div class="snap-actions">
-        ${canShare ? '<button class="txt-btn snap-share">共有する</button>' : ''}
-        <button class="txt-btn snap-save">画像を保存</button>
+        ${canShare ? '<button class="txt-btn snap-share">写真に保存 / 共有</button>' : '<button class="txt-btn snap-save">画像を保存</button>'}
         <button class="txt-btn snap-close">閉じる</button>
       </div>
     </div>`;
@@ -71,7 +69,7 @@ export function showSnapshot(blob: Blob, info: SnapInfo, onClose: () => void) {
   document.addEventListener('keydown', onKey);
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
   wrap.querySelector('.snap-close')!.addEventListener('click', close);
-  wrap.querySelector('.snap-save')!.addEventListener('click', () => {
+  wrap.querySelector('.snap-save')?.addEventListener('click', () => {
     const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   });
   wrap.querySelector('.snap-share')?.addEventListener('click', async () => {

@@ -259,7 +259,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 @keyframes snapin { from { opacity: 0; } to { opacity: 1; } }
 .snap-card { max-width: min(92vw, 520px); max-height: 94vh; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .snap-img { max-width: 100%; max-height: 72vh; border-radius: 3px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6); transform: rotate(-1deg); -webkit-touch-callout: default; user-select: auto; }
-.snap-note { margin: 0; font-size: 11px; color: var(--ink-dim); }
 .snap-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .snap-actions .txt-btn { min-width: 96px; }
 .snap-actions .txt-btn { text-align: center; }
