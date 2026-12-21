@@ -1,6 +1,8 @@
 import { FrameCtx, BW, HORIZON } from './core';
 import { RGB, clamp, hash, hash2, hex, mixRGB, mulberry32, noise1, rgbStr, smooth } from '../util';
 import { GL } from './core';
+import { drawLandmark } from '../gfx/localart';
+import { LM_X, LM_BASE } from './local';
 
 const mul = (c: RGB, m: RGB): RGB => [c[0] * m[0], c[1] * m[1], c[2] * m[2]];
 
@@ -139,7 +141,7 @@ const CITY = (() => {
 export function drawFar(f: FrameCtx) {
   const { g, sky, ot } = f;
   const nightQ = Math.round(sky.night * 8);
-  const key = `${ot.key}|${sky.hor.map((v) => Math.round(v / 8)).join(',')}|${nightQ}|${f.vis.fog > 0.2 ? 1 : 0}`;
+  const key = `${ot.key}|${sky.hor.map((v) => Math.round(v / 8)).join(',')}|${nightQ}|${f.vis.fog > 0.2 ? 1 : 0}|${f.pref ? f.pref.code : 0}`;
   if (!farCv) { farCv = document.createElement('canvas'); farCv.width = BW; farCv.height = HORIZON + 6; }
   if (key !== farKey) {
     farKey = key;
@@ -212,6 +214,11 @@ export function drawFar(f: FrameCtx) {
         }
       }
       c.globalAlpha = 1;
+    }
+    // ご当地ランドマーク (空気遠近法で空の色に少しなじませる)
+    if (f.pref) {
+      const toneMix = (h: string) => rgbStr(mixRGB(mul(hex(h), sky.amb), sky.hor, 0.22));
+      f.pref.landmarks.forEach((l, i) => drawLandmark(c, toneMix, l, LM_X[i] ?? LM_X[1], LM_BASE, { night: sky.night }));
     }
   }
   g.drawImage(farCv, 0, 0);

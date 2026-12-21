@@ -25,17 +25,6 @@ export interface LiveWeather {
   offline: boolean;  // 取得できずに既定値で動いている
 }
 
-/** デバッグシミュレーターによる上書き (undefined = ライブ) */
-export interface Override {
-  kind?: WeatherKind;
-  minutes?: number;
-  month?: number;
-  temp?: number;
-  pressure?: number;
-  wind?: number;
-  humidity?: number;
-}
-
 /** 描画・出現判定が参照する「有効な世界の状態」 */
 export interface World {
   kind: WeatherKind;
@@ -50,13 +39,21 @@ export interface World {
   sunrise: number;
   sunset: number;
   band: TimeBand;
-  simulated: boolean;  // 何かが上書きされている
 }
 
 export interface Place {
-  name: string;
-  sub: string;
+  /** 市区町村名 (取得前は空) */
+  city: string;
+  /** 都道府県名 (日本国外・未取得は空) */
+  prefName: string;
+  /** 都道府県コード 1..47 (日本国外・未特定は null) */
+  prefCode: number | null;
+  /** 日本国外のときの国名 */
+  country: string;
   lat: number;
   lon: number;
-  source: 'geolocation' | 'default' | 'cache';
+  /** geolocation=今の端末の現在地 / cache=前回の現在地 / default=位置情報なし(横浜の空を代わりに表示) */
+  source: 'geolocation' | 'cache' | 'default';
+  /** 位置情報が使えなかった理由 */
+  error?: 'denied' | 'unavailable' | 'timeout' | 'unsupported';
 }

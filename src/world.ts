@@ -1,5 +1,4 @@
-import { LiveWeather, Override, TimeBand, WeatherKind, World } from './types';
-import { clamp } from './util';
+import { LiveWeather, TimeBand, WeatherKind, World } from './types';
 
 /** WMO weather code → 内部の天気種別 */
 export function classifyWeather(code: number): { kind: WeatherKind; intensity: number; cloud: number } {
@@ -19,16 +18,6 @@ export function classifyWeather(code: number): { kind: WeatherKind; intensity: n
   return { kind: 'cloudy', intensity: 0, cloud: 0.8 };
 }
 
-/** デバッグ用: 天気種別を強制したときの既定の強さ・雲量 */
-export const KIND_DEFAULTS: Record<WeatherKind, { intensity: number; cloud: number }> = {
-  clear: { intensity: 0, cloud: 0.12 },
-  cloudy: { intensity: 0, cloud: 0.9 },
-  rain: { intensity: 0.7, cloud: 0.95 },
-  snow: { intensity: 0.6, cloud: 0.95 },
-  thunder: { intensity: 0.9, cloud: 1 },
-  fog: { intensity: 0.6, cloud: 0.9 },
-};
-
 export const DEFAULT_LIVE: LiveWeather = {
   kind: 'clear', code: 0, intensity: 0, cloud: 0.1, temp: 18, humidity: 55, pressure: 1013,
   wind: 2, sunrise: 6 * 60, sunset: 18 * 60, utcOffset: 9 * 3600, fetchedAt: 0, offline: true,
@@ -42,29 +31,11 @@ export function bandOf(min: number, sunrise: number, sunset: number): TimeBand {
   return 'day';
 }
 
-/** 時間帯プリセットに対応する代表的な時刻 (分) */
-export function bandMinutes(b: TimeBand, sunrise: number, sunset: number): number {
-  switch (b) {
-    case 'morning': return sunrise + 60;
-    case 'day': return Math.round((sunrise + sunset) / 2);
-    case 'evening': return sunset - 25;
-    default: return (sunset + 150) % 1440;
-  }
-}
-
 export function seasonOf(month: number): 'spring' | 'summer' | 'autumn' | 'winter' {
   if (month >= 3 && month <= 5) return 'spring';
   if (month >= 6 && month <= 8) return 'summer';
   if (month >= 9 && month <= 11) return 'autumn';
   return 'winter';
-}
-
-/** 緯度と月から日の出・日の入りの日長を概算 (季節上書き時に使用) */
-function dayLengthMinutes(lat: number, month: number): number {
-  const doy = (month - 1) * 30.4 + 15;
-  const decl = 23.44 * Math.sin(((2 * Math.PI) / 365) * (doy - 81)) * (Math.PI / 180);
-  const x = clamp(-Math.tan((lat * Math.PI) / 180) * Math.tan(decl), -1, 1);
-  return (2 * Math.acos(x) * (180 / Math.PI)) / 15 * 60;
 }
 
 export interface LocalClock { minutes: number; month: number; day: number; year: number }
@@ -76,32 +47,15 @@ export function localClock(now: Date, utcOffsetSec: number): LocalClock {
   };
 }
 
-export function buildWorld(live: LiveWeather, ov: Override, lat: number, now: Date): World {
+/** 現地の時刻・実際の天気から「いまの世界」を組み立てる */
+export function buildWorld(live: LiveWeather, now: Date): World {
   const clk = localClock(now, live.utcOffset);
-  const month = ov.month ?? clk.month;
-  let sunrise = live.sunrise, sunset = live.sunset;
-  if (ov.month !== undefined && ov.month !== clk.month) {
-    const noon = (live.sunrise + live.sunset) / 2;
-    const dl = dayLengthMinutes(lat, month);
-    sunrise = Math.round(noon - dl / 2);
-    sunset = Math.round(noon + dl / 2);
-  }
-  const minutes = ov.minutes ?? clk.minutes;
-  let kind = live.kind, intensity = live.intensity, cloud = live.cloud;
-  if (ov.kind) {
-    kind = ov.kind;
-    if (ov.kind === live.kind) { intensity = live.intensity; cloud = live.cloud; }
-    else { intensity = KIND_DEFAULTS[ov.kind].intensity; cloud = KIND_DEFAULTS[ov.kind].cloud; }
-  }
-  const temp = ov.temp ?? live.temp;
+  const minutes = clk.minutes;
   return {
-    kind, intensity, cloud, temp,
-    humidity: ov.humidity ?? live.humidity,
-    pressure: ov.pressure ?? live.pressure,
-    wind: ov.wind ?? live.wind,
-    month, minutes, sunrise, sunset,
-    band: bandOf(minutes, sunrise, sunset),
-    simulated: Object.values(ov).some((v) => v !== undefined),
+    kind: live.kind, intensity: live.intensity, cloud: live.cloud, temp: live.temp,
+    humidity: live.humidity, pressure: live.pressure, wind: live.wind,
+    month: clk.month, minutes, sunrise: live.sunrise, sunset: live.sunset,
+    band: bandOf(minutes, live.sunrise, live.sunset),
   };
 }
 

@@ -2,6 +2,7 @@ import { RGB, clamp, hex, lerp, mixRGB, smooth } from '../util';
 import { World } from '../types';
 import { Tinter } from '../gfx/tint';
 import { Ctx } from '../gfx/sprite';
+import type { Prefecture } from '../data/prefectureData';
 
 export const BW = 384;
 export const BH = 240;
@@ -168,6 +169,8 @@ export interface FrameCtx {
   ot: Tinter;   // 屋外の色
   it: Tinter;   // 室内の色
   now: Date;
+  /** いま居る都道府県 (位置情報が無い・日本国外なら null) */
+  pref: Prefecture | null;
 }
 
 export const seasonKey = (month: number) => month;

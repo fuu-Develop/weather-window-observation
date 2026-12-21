@@ -2,17 +2,17 @@ import '@fontsource/dotgothic16';
 import './style.css';
 import { BW, BH } from './scene/core';
 import { Scene } from './scene/scene';
-import { hooks as creatureHooks } from './scene/creatures';
+import { hooks as creatureHooks, Creature } from './scene/creatures';
 import { hooks as weatherHooks } from './scene/weatherfx';
 import { DEFAULT_LIVE, buildWorld } from './world';
-import { LiveWeather, Override, Place, WEATHER_LABEL, World } from './types';
-import { DEFAULT_COORDS, fetchWeather, getPosition, reverseGeocode } from './api';
+import { LiveWeather, Place, WEATHER_LABEL, World } from './types';
+import { DEFAULT_COORDS, approxPlace, fetchWeather, getPosition, reverseGeocode } from './api';
 import { SPECIES, SPECIES_BY_ID } from './data/species';
-import { Discovery, loadSave, writeSave } from './storage';
+import { PREF_BY_CODE, LocalPart, PART_LABEL } from './data/prefectureData';
+import { Discovery, LocalDiscovery, cachedPlaceName, loadSave, writeSave } from './storage';
 import { AmbientAudio } from './audio';
 import { createHud } from './ui/hud';
-import { createNotebook } from './ui/notebook';
-import { createDebug } from './ui/debug';
+import { createNotebook, localCounts } from './ui/notebook';
 import { pad2 } from './util';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -23,48 +23,30 @@ const scene = new Scene();
 const audio = new AmbientAudio();
 const save = loadSave();
 
-/* ───────── 状態 ───────── */
+/* ───────── 状態 (すべて現実の値: 現在地・現地時刻・実際の天気) ───────── */
 let live: LiveWeather = { ...DEFAULT_LIVE };
-let place: Place = { name: '現在地を探しています…', sub: '', lat: DEFAULT_COORDS.lat, lon: DEFAULT_COORDS.lon, source: 'default' };
-let override: Override = {};
-let timelapse = false;
+let place: Place = { city: '', prefName: '', prefCode: null, country: '', lat: DEFAULT_COORDS.lat, lon: DEFAULT_COORDS.lon, source: 'default' };
+let located = false;       // 位置情報の取得を一度でも試したか
+let locating = false;
 let statusMsg = '';
-let world: World = buildWorld(live, override, place.lat, new Date());
-
-const calcWorld = () => buildWorld(live, override, place.lat, new Date());
-
-function setOverride(o: Override) {
-  const prev = override;
-  const wPrev = world;
-  override = o;
-  const wNew = calcWorld();
-  const dm = Math.abs(((wNew.minutes - wPrev.minutes + 720) % 1440) - 720);
-  const big = wNew.kind !== wPrev.kind || wNew.month !== wPrev.month || dm > 20 || (Object.keys(prev).length > 0 && Object.keys(o).length === 0);
-  if (big) { scene.transition(); scene.snap(wNew); }
-  world = wNew;
-}
+let world: World = buildWorld(live, new Date());
+const calcWorld = () => buildWorld(live, new Date());
+/** ご当地要素を出すのは「いまの端末の現在地」が日本の都道府県だと分かったときだけ */
+const currentPref = () => (place.source === 'geolocation' && place.prefCode ? PREF_BY_CODE[place.prefCode] ?? null : null);
 
 /* ───────── HUD ───────── */
 const hud = createHud(hudRoot, {
   onToggleSound: () => toggleSound(),
   onVolume: (v) => { save.volume = v; audio.setVolume(v); writeSave(save); },
   onOpenNotebook: () => notebook.open(),
-  onRelocate: () => locate(true),
-  onRefreshWeather: () => loadWeather(true),
-  onResetNotebook: () => { save.discovered = {}; writeSave(save); refreshBadge(); notebook.refresh(); hud.toast('図鑑をリセットしました'); },
+  onRelocate: () => void locate(true),
+  onRefreshWeather: () => void loadWeather(true),
+  onResetNotebook: () => { save.discovered = {}; save.local = {}; writeSave(save); refreshBadge(); notebook.refresh(); hud.toast('図鑑をリセットしました'); },
 });
-const notebook = createNotebook(document.body, () => save);
-const debug = createDebug(hudRoot, {
-  getOverride: () => override,
-  setOverride,
-  getWorld: () => world,
-  getLive: () => live,
-  getLat: () => place.lat,
-  setTimelapse: (on) => { timelapse = on; },
-});
+const notebook = createNotebook(document.body, () => save, currentPref);
 
 function refreshBadge() {
-  hud.setBadge(Object.keys(save.discovered).length, SPECIES.length);
+  hud.setBadge(Object.keys(save.discovered).length, SPECIES.length, localCounts(save).parts);
 }
 refreshBadge();
 
@@ -99,7 +81,7 @@ async function loadWeather(manual = false) {
     if (manual) hud.toast('天気を更新しました');
   } catch (e) {
     console.warn('weather fetch failed', e);
-    statusMsg = live.fetchedAt ? '天気の更新に失敗しました（前回の値を表示中）' : 'オフライン: 天気を取得できないため既定値で表示中';
+    statusMsg = live.fetchedAt ? '天気の更新に失敗しました（前回の値を表示中）' : 'オフライン: 天気を取得できないため仮の天気で表示中';
     if (manual) hud.toast('天気を取得できませんでした');
   } finally {
     weatherBusy = false;
@@ -108,47 +90,66 @@ async function loadWeather(manual = false) {
   }
 }
 
-let locating = false;
-async function locate(fresh = false) {
+/** 位置情報 → 逆ジオコーディング (都道府県 + 市区町村) → 天気 */
+async function locate(manual = false) {
   if (locating) return;
   locating = true;
   hud.setBusy('relocate', true);
-  statusMsg = '位置情報を取得しています…';
-  const p = await getPosition(fresh);
-  place = p;
-  if (p.source === 'default') {
-    place.name = DEFAULT_COORDS.name; place.sub = '初期座標 (横浜)';
-    statusMsg = '位置情報を使えないため、初期座標（横浜市）で表示しています';
-  } else {
-    place.name = '現在地'; place.sub = `${p.lat.toFixed(2)}, ${p.lon.toFixed(2)}`;
-    statusMsg = '';
-    save.lastGeo = { lat: p.lat, lon: p.lon }; writeSave(save);
-  }
-  const wxP = loadWeather();
+  const p = await getPosition(manual);
+  located = true;
   if (p.source === 'geolocation') {
+    place = p;
+    save.lastGeo = { lat: p.lat, lon: p.lon }; writeSave(save);
+    statusMsg = '';
+    const wxP = loadWeather();
     try {
       const n = await reverseGeocode(p.lat, p.lon);
-      place.name = n.name; place.sub = n.sub;
-    } catch (e) { console.warn('reverse geocode failed', e); }
+      place = { ...place, ...n };
+    } catch (e) {
+      console.warn('reverse geocode failed', e);
+      place = { ...place, ...approxPlace(p.lat, p.lon) };
+    }
+    await wxP;
+    if (manual) hud.toast(`現在地を更新しました（${place.prefName} ${place.city}`.trim() + '）');
+  } else {
+    // 失敗: 前回の現在地があればそれを、なければ横浜の空を借りる (ご当地要素は出さない)
+    if (save.lastGeo) {
+      const g = save.lastGeo;
+      const n = cachedPlaceName(g.lat, g.lon) ?? approxPlace(g.lat, g.lon);
+      place = { ...n, lat: g.lat, lon: g.lon, source: 'cache', error: p.error };
+    } else place = p;
+    statusMsg = p.error === 'denied' ? '位置情報がオフです。許可すると、いまいる場所の空になります'
+      : '位置情報を取得できませんでした。もう一度お試しください';
+    if (manual && p.error === 'denied') hud.toast('ブラウザのアドレスバーの鍵アイコンから、位置情報を許可してください');
+    await loadWeather();
   }
-  await wxP;
   locating = false;
   hud.setBusy('relocate', false);
   updateSettingsInfo();
 }
+const hhmm = (m: number) => `${pad2(Math.floor(m / 60) % 24)}:${pad2(Math.round(m % 60))}`;
+function placeText() {
+  if (place.source === 'default') return '位置情報なし (横浜の空を表示中)';
+  const base = place.prefName ? `${place.prefName} ${place.city}`.trim() : [place.city, place.country].filter(Boolean).join(', ');
+  return (base || '現在地') + (place.source === 'cache' ? ' (前回の現在地)' : '');
+}
 function updateSettingsInfo() {
   const t = live.fetchedAt ? new Date(live.fetchedAt) : null;
   hud.setSettings({
-    place: `${place.name}${place.sub ? ` (${place.sub})` : ''}`,
-    coord: `${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}${place.source === 'default' ? ' [既定]' : ''}`,
-    wx: t ? `${pad2(t.getHours())}:${pad2(t.getMinutes())} 更新` : 'オフライン(既定値)',
+    place: placeText(),
+    coord: `${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}`,
+    wx: t ? `${pad2(t.getHours())}:${pad2(t.getMinutes())} 更新 (15〜30分ごと)` : 'オフライン(仮の天気)',
+    sun: `${hhmm(live.sunrise)} / ${hhmm(live.sunset)}`,
   });
 }
 void locate();
-setInterval(() => void loadWeather(), 20 * 60 * 1000);
+// 天気は 15〜30 分おき (ゆらぎ付き) に自動更新
+const scheduleWeather = () => setTimeout(() => { void loadWeather(); scheduleWeather(); }, (15 + Math.random() * 15) * 60 * 1000);
+scheduleWeather();
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && Date.now() - live.fetchedAt > 15 * 60 * 1000) void loadWeather();
 });
+window.addEventListener('online', () => void loadWeather());
 
 /* ───────── 描画サイズ (整数倍でドット感を保つ) ───────── */
 function resize() {
@@ -178,21 +179,27 @@ canvas.addEventListener('pointerdown', (e) => {
   const p = toBuf(e);
   const h = scene.creatures.hit(p.x, p.y, e.pointerType === 'touch' ? 7 : 3);
   if (!h) return;
-  discover(h.c.id, h.c.center().x, h.c.center().y, h.c);
+  discover(h.c, h.c.center().x, h.c.center().y);
 });
 
-function discover(id: typeof SPECIES[number]['id'], cx: number, cy: number, c: { poke(t: number): void }) {
+function stampBase() {
+  const now = new Date();
+  return {
+    ts: now.getTime(),
+    date: `${now.getFullYear()}.${pad2(now.getMonth() + 1)}.${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
+    weather: WEATHER_LABEL[world.kind], temp: world.temp,
+  };
+}
+function cityLabel() { return `${place.prefName} ${place.city}`.trim() || '現在地'; }
+
+function discover(c: Creature, cx: number, cy: number) {
+  if (c.local) return discoverLocal(c, cx, cy);
+  const id = c.id;
   const first = !save.discovered[id];
   c.poke(scene.t);
   scene.sparkles.burst(cx, cy, first, scene.t);
   if (!first) return;
-  const now = new Date();
-  const d: Discovery = {
-    id, ts: now.getTime(),
-    date: `${now.getFullYear()}.${pad2(now.getMonth() + 1)}.${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
-    place: place.name && place.name !== '現在地を探しています…' ? place.name : DEFAULT_COORDS.name,
-    weather: WEATHER_LABEL[world.kind], temp: world.temp, sim: world.simulated,
-  };
+  const d: Discovery = { id, ...stampBase(), place: place.city || place.prefName || '現在地' };
   save.discovered[id] = d;
   writeSave(save);
   audio.chime();
@@ -202,9 +209,29 @@ function discover(id: typeof SPECIES[number]['id'], cx: number, cy: number, c: {
   notebook.refresh();
 }
 
+function discoverLocal(c: Creature, cx: number, cy: number) {
+  const { code, part } = c.local as { code: number; part: LocalPart };
+  const pref = PREF_BY_CODE[code];
+  const entry = (save.local[code] ??= {});
+  const first = !entry[part];
+  c.poke(scene.t);
+  scene.sparkles.burst(cx, cy, first, scene.t);
+  if (!first) return;
+  const d: LocalDiscovery = { ...stampBase(), place: cityLabel() };
+  entry[part] = d;
+  writeSave(save);
+  audio.chime();
+  const name = part === 'landmark' ? pref.landmarks[0].name : part === 'creature' ? pref.creature.name : pref.plant.name;
+  const done = entry.landmark && entry.creature && entry.plant;
+  hud.toast(done ? `${pref.name}コンプリート！ご当地コレクションが全部そろいました` : `ご当地発見！${pref.name}の${PART_LABEL[part]}「${name}」を記録しました`);
+  hud.pulseBook();
+  refreshBadge();
+  notebook.refresh();
+}
+
 /* ───────── メインループ ───────── */
 let last = performance.now();
-let acc = 0, hudT = 0, audT = 0, dbgT = 0;
+let hudT = 0, audT = 0;
 const FRAME = 1000 / 30;
 function loop(now: number) {
   requestAnimationFrame(loop);
@@ -212,21 +239,24 @@ function loop(now: number) {
   if (elapsed < FRAME - 2) return;
   last = now;
   const dt = Math.min(0.1, elapsed / 1000);
-  acc += dt;
-  if (timelapse && override.minutes !== undefined) override = { ...override, minutes: (override.minutes + dt * 20) % 1440 };
   world = calcWorld();
-  const f = scene.frame(world, dt, new Date());
+  const f = scene.frame(world, dt, new Date(), currentPref());
   scene.render(f);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(scene.buf, 0, 0, canvas.width, canvas.height);
 
-  hudT += dt; audT += dt; dbgT += dt;
+  hudT += dt; audT += dt;
   if (hudT > 0.5) {
     hudT = 0;
-    hud.update({ placeName: place.name, placeSub: place.sub, world, status: statusMsg });
+    const known = place.source !== 'default';
+    hud.update({
+      pref: known ? place.prefName : '',
+      city: !located ? '現在地を探しています…' : known ? (place.city || place.country || (place.prefName ? '' : '現在地')) : '位置情報なし',
+      world, needLocation: located && place.source !== 'geolocation', locating,
+      status: !navigator.onLine ? 'オフライン: 最後に取得した天気を表示中' : place.source === 'default' && located ? statusMsg || '横浜の空を表示中' : statusMsg,
+    });
     updateSettingsInfo();
   }
-  if (dbgT > 0.4) { dbgT = 0; debug.sync(world, override, scene.creatures.activeIds()); }
   if (audT > 0.25) { audT = 0; audio.update(world, scene.vis, scene.sky.night); }
 }
 requestAnimationFrame(loop);
@@ -235,5 +265,3 @@ requestAnimationFrame(loop);
 setTimeout(() => hud.hint('窓の外の生き物や植物をクリックすると、フィールドノートに記録されます'), 2500);
 if (!save.soundOn && audio.supported) setTimeout(() => { if (!soundOn) hud.pulseSound(true); }, 6000);
 
-// デバッグ・動作確認用
-(window as any).__madobe = { setOverride, get world() { return world; }, scene, audio, save };

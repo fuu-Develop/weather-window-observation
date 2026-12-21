@@ -38,6 +38,9 @@ export abstract class Creature {
   abstract slot: Slot;
   presence = 0;
   want = false;
+  /** ご当地要素は自前の出現条件と識別子を持つ */
+  cond?: (f: FrameCtx) => boolean;
+  local?: { code: number; part: import('../data/prefectureData').LocalPart };
   rects: Rect[] = [];
   pokeT = -10;
 
@@ -595,24 +598,31 @@ class AuroraJelly extends Creature {
 
 /* ───────── マネージャー ───────── */
 export class CreatureManager {
-  list: Creature[] = [
+  private base: Creature[] = [
     new FluffSpirit(), new AuroraJelly(), new Firefly(), new Frog(), new Mushroom(), new Clover(),
     new Gecko(), new Snail(), new FrostFairy(),
     new Sparrow(), new SleepyOwl(), new RainbowButterfly(),
   ];
+  list: Creature[] = this.base;
   hover: { c: Creature; r: Rect } | null = null;
+  private prefCode = -1;
+
+  /** いま居る都道府県のご当地要素に入れ替える */
+  setLocals(code: number, locals: Creature[]) {
+    if (code === this.prefCode) return;
+    this.prefCode = code;
+    this.hover = null;
+    this.list = [...locals, ...this.base];
+  }
 
   update(f: FrameCtx) {
     for (const c of this.list) {
-      c.want = SPECIES_BY_ID[c.id].cond(f.w);
+      c.want = c.cond ? c.cond(f) : SPECIES_BY_ID[c.id].cond(f.w);
       c.step(f);
     }
   }
   drawSlot(f: FrameCtx, slot: Slot) {
     for (const c of this.list) if (c.slot === slot && c.visible) c.draw(f);
-  }
-  activeIds(): SpeciesId[] {
-    return this.list.filter((c) => c.want).map((c) => c.id);
   }
   /** 手前 (front → glass → outside) から順に判定 */
   hit(x: number, y: number, pad = 3): { c: Creature; r: Rect } | null {

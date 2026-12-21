@@ -9,6 +9,8 @@ import { drawFrameBack, drawCounterItems, drawRoomOverlay, drawRimLight } from '
 import { drawAtmos, drawSunPatches } from './atmos';
 import { CreatureManager } from './creatures';
 import { Sparkles } from './sparkle';
+import { makeLocals } from './local';
+import type { Prefecture } from '../data/prefectureData';
 
 export class Scene {
   readonly buf: HTMLCanvasElement;
@@ -21,6 +23,7 @@ export class Scene {
   sparkles = new Sparkles();
   t = 0;
   private first = true;
+  private prefCode = -1;
   private shot: HTMLCanvasElement;
   private fade = 0;
 
@@ -43,14 +46,16 @@ export class Scene {
     updateVis(this.vis, w, 0.016, true);
   }
 
-  frame(w: World, dt: number, now: Date): FrameCtx {
+  frame(w: World, dt: number, now: Date, pref: Prefecture | null): FrameCtx {
     this.t += dt;
     updateVis(this.vis, w, dt, this.first);
     this.sky = computeSky(w, this.vis);
     this.first = false;
     this.ot.set(this.sky.amb);
     this.it.set(this.sky.ambIn);
-    const f: FrameCtx = { g: this.g, t: this.t, dt, w, vis: this.vis, sky: this.sky, ot: this.ot, it: this.it, now };
+    const f: FrameCtx = { g: this.g, t: this.t, dt, w, vis: this.vis, sky: this.sky, ot: this.ot, it: this.it, now, pref };
+    const code = pref ? pref.code : 0;
+    if (code !== this.prefCode) { this.prefCode = code; this.creatures.setLocals(code, makeLocals(pref)); }
     this.creatures.update(f);
     return f;
   }

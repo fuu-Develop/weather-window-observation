@@ -13,7 +13,15 @@ export interface HudCallbacks {
 }
 
 export interface HudInfo {
-  placeName: string; placeSub: string; world: World; status: string;
+  /** 都道府県 (空なら非表示) */
+  pref: string;
+  /** 市区町村・地名 */
+  city: string;
+  world: World;
+  status: string;
+  /** 「位置情報を許可して…」ボタンを出すか */
+  needLocation: boolean;
+  locating: boolean;
 }
 
 const icon = (s: Sprite, scale = 2) => spriteToCanvas(s, scale);
@@ -21,10 +29,11 @@ const icon = (s: Sprite, scale = 2) => spriteToCanvas(s, scale);
 export function createHud(root: HTMLElement, cb: HudCallbacks) {
   root.innerHTML = `
     <div class="hud-tl" aria-live="polite">
-      <div class="h-place"><span class="h-name">…</span><span class="h-sub"></span></div>
-      <div class="h-clock"><span class="h-time">--:--</span><span class="h-band"></span><span class="h-sim" hidden>SIM</span></div>
-      <div class="h-wx"><span class="h-wicon"></span><span class="h-wlabel"></span><span class="h-temp"></span><span class="h-pres"></span><span class="h-wind"></span></div>
+      <div class="h-place"><span class="h-pref"></span><span class="h-name">…</span></div>
+      <div class="h-clock"><span class="h-time">--:--</span><span class="h-band"></span></div>
+      <div class="h-wx"><span class="h-wicon"></span><span class="h-wlabel"></span><span class="h-temp"></span><span class="h-hum"></span><span class="h-pres"></span><span class="h-wind"></span></div>
       <div class="h-status"></div>
+      <button class="h-locbtn" hidden>📍 位置情報を許可して現在の空を見る</button>
     </div>
     <div class="hud-tr">
       <div class="btn-group sound-group">
@@ -38,6 +47,7 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
         <div class="s-row"><span class="s-k">現在地</span><span class="s-v s-place">-</span></div>
         <div class="s-row"><span class="s-k">座標</span><span class="s-v s-coord">-</span></div>
         <div class="s-row"><span class="s-k">天気データ</span><span class="s-v s-wx">-</span></div>
+        <div class="s-row"><span class="s-k">日の出/日の入</span><span class="s-v s-sun">-</span></div>
         <div class="s-actions">
           <button class="txt-btn s-relocate">位置情報を再取得</button>
           <button class="txt-btn s-refresh">天気を今すぐ更新</button>
@@ -61,6 +71,7 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
   gearBtn.addEventListener('click', (e) => { e.stopPropagation(); settings.hidden = !settings.hidden; });
   document.addEventListener('pointerdown', (e) => { if (!settings.hidden && !(e.target as HTMLElement).closest('.settings, .gear-btn')) settings.hidden = true; });
   $('.s-relocate').addEventListener('click', () => cb.onRelocate());
+  $('.h-locbtn').addEventListener('click', () => cb.onRelocate());
   $('.s-refresh').addEventListener('click', () => cb.onRefreshWeather());
   $('.s-reset').addEventListener('click', () => { if (confirm('図鑑の記録をすべて消去します。よろしいですか？')) cb.onResetNotebook(); });
 
@@ -69,22 +80,27 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
   return {
     update(info: HudInfo) {
       const w = info.world;
-      $('.h-name').textContent = info.placeName;
-      $('.h-sub').textContent = info.placeSub;
+      $('.h-pref').textContent = info.pref;
+      $('.h-pref').toggleAttribute('hidden', !info.pref);
+      $('.h-name').textContent = info.city;
       $('.h-time').textContent = fmtMinutes(w.minutes);
       $('.h-band').textContent = BAND_LABEL[w.band];
-      $('.h-sim').hidden = !w.simulated;
       $('.h-wlabel').textContent = WEATHER_LABEL[w.kind];
       $('.h-temp').textContent = `${w.temp.toFixed(1)}℃`;
+      $('.h-hum').textContent = `湿度 ${Math.round(w.humidity)}%`;
       $('.h-pres').textContent = `${Math.round(w.pressure)}hPa`;
       $('.h-wind').textContent = `風 ${w.wind.toFixed(1)}m/s`;
       $('.h-status').textContent = info.status;
+      const lb = $<HTMLButtonElement>('.h-locbtn');
+      lb.hidden = !info.needLocation;
+      lb.disabled = info.locating;
+      lb.textContent = info.locating ? '位置情報を取得しています…' : '📍 位置情報を許可して現在の空を見る';
       if (lastIcon !== w.kind) { lastIcon = w.kind; $('.h-wicon').replaceChildren(icon(ICON[w.kind])); }
     },
     setSound(on: boolean, volume: number) {
       soundOn = on; setSoundIcon(); vol.value = String(Math.round(volume * 100));
     },
-    setBadge(found: number, total: number) { $('.badge').textContent = `${found}/${total}`; },
+    setBadge(found: number, total: number, local = 0) { $('.badge').textContent = local ? `${found}/${total}+${local}` : `${found}/${total}`; },
     pulseBook() { bookBtn.classList.remove('pulse'); void bookBtn.offsetWidth; bookBtn.classList.add('pulse'); },
     toast(msg: string) {
       const hintEl = $('.hint'); hintEl.hidden = true;
@@ -98,8 +114,8 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
       window.setTimeout(() => { el.classList.remove('show'); window.setTimeout(() => (el.hidden = true), 800); }, ms);
     },
     pulseSound(on: boolean) { soundBtn.classList.toggle('attn', on); },
-    setSettings(i: { place: string; coord: string; wx: string }) {
-      $('.s-place').textContent = i.place; $('.s-coord').textContent = i.coord; $('.s-wx').textContent = i.wx;
+    setSettings(i: { place: string; coord: string; wx: string; sun: string }) {
+      $('.s-place').textContent = i.place; $('.s-coord').textContent = i.coord; $('.s-wx').textContent = i.wx; $('.s-sun').textContent = i.sun;
     },
     setBusy(key: 'relocate' | 'refresh', busy: boolean) {
       const b = $(key === 'relocate' ? '.s-relocate' : '.s-refresh') as HTMLButtonElement;

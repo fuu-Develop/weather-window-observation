@@ -1,8 +1,10 @@
 import { LiveWeather, Place } from './types';
 import { classifyWeather } from './world';
-import { cachedPlaceName, storePlaceName } from './storage';
+import { GeoName, cachedPlaceName, storePlaceName } from './storage';
+import { nearestPref, prefByIso, prefByName } from './data/prefectureData';
 
-export const DEFAULT_COORDS = { lat: 35.4437, lon: 139.638, name: '横浜市', sub: '神奈川県' };
+/** 位置情報が使えないときに「空だけ」借りる座標 (横浜)。ご当地要素は出さない */
+export const DEFAULT_COORDS = { lat: 35.4437, lon: 139.638 };
 
 async function fetchJson(url: string, timeoutMs = 10000): Promise<any> {
   const ctl = new AbortController();
@@ -45,34 +47,45 @@ export async function fetchWeather(lat: number, lon: number): Promise<LiveWeathe
   };
 }
 
-/** BigDataCloud (キー不要) の逆ジオコーディングで市区町村名を取得 */
-export async function reverseGeocode(lat: number, lon: number): Promise<{ name: string; sub: string }> {
+/** BigDataCloud (キー不要) の逆ジオコーディングで 都道府県 + 市区町村 を特定する */
+export async function reverseGeocode(lat: number, lon: number): Promise<GeoName> {
   const hit = cachedPlaceName(lat, lon);
   if (hit) return hit;
   const url =
     'https://api.bigdatacloud.net/data/reverse-geocode-client' +
     `?latitude=${lat}&longitude=${lon}&localityLanguage=ja`;
   const j = await fetchJson(url, 8000);
-  const name = j.city || j.locality || j.principalSubdivision || '';
-  if (!name) throw new Error('no place');
-  const sub = j.principalSubdivision && j.principalSubdivision !== name ? j.principalSubdivision : j.countryName || '';
-  const v = { name, sub };
+  const jp = j.countryCode === 'JP';
+  const pref = jp ? (prefByIso(j.principalSubdivisionCode) ?? prefByName(j.principalSubdivision)) : null;
+  const city = (j.city || j.locality || '').toString();
+  if (!pref && !city && !j.principalSubdivision) throw new Error('no place');
+  const v: GeoName = {
+    city: city || (pref ? '' : j.principalSubdivision || ''),
+    prefName: pref ? pref.name : '',
+    prefCode: pref ? pref.code : null,
+    country: jp ? '日本' : j.countryName || '',
+  };
   storePlaceName(lat, lon, v);
   return v;
 }
 
-/** 位置情報の取得。拒否/失敗時は横浜市にフォールバック */
+/** 逆ジオコーディングが失敗したときの近似 (県庁所在地がいちばん近い県) */
+export function approxPlace(lat: number, lon: number): GeoName {
+  const p = nearestPref(lat, lon);
+  return { city: '', prefName: p ? p.name : '', prefCode: p ? p.code : null, country: p ? '日本' : '' };
+}
+
+/** 位置情報の取得。拒否/失敗時は理由つきで横浜の座標にフォールバック (ご当地要素なし) */
 export function getPosition(fresh = false): Promise<Place> {
-  const fallback: Place = {
-    name: DEFAULT_COORDS.name, sub: DEFAULT_COORDS.sub, lat: DEFAULT_COORDS.lat, lon: DEFAULT_COORDS.lon,
-    source: 'default',
-  };
+  const fallback = (error: Place['error']): Place => ({
+    city: '', prefName: '', prefCode: null, country: '', lat: DEFAULT_COORDS.lat, lon: DEFAULT_COORDS.lon, source: 'default', error,
+  });
   return new Promise((resolve) => {
-    if (!('geolocation' in navigator)) return resolve(fallback);
+    if (!('geolocation' in navigator)) return resolve(fallback('unsupported'));
     navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ name: '', sub: '', lat: p.coords.latitude, lon: p.coords.longitude, source: 'geolocation' }),
-      () => resolve(fallback),
-      { enableHighAccuracy: false, timeout: 9000, maximumAge: fresh ? 0 : 10 * 60 * 1000 },
+      (p) => resolve({ city: '', prefName: '', prefCode: null, country: '', lat: p.coords.latitude, lon: p.coords.longitude, source: 'geolocation' }),
+      (e) => resolve(fallback(e.code === 1 ? 'denied' : e.code === 3 ? 'timeout' : 'unavailable')),
+      { enableHighAccuracy: false, timeout: 12000, maximumAge: fresh ? 0 : 10 * 60 * 1000 },
     );
   });
 }
