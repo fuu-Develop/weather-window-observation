@@ -3,6 +3,7 @@ import { clamp, hash, hash2, hex, mulberry32, noise1, shade } from '../util';
 import { Tinter } from '../gfx/tint';
 import { seasonOf } from '../world';
 import { S, scale2x, blit } from '../gfx/hires';
+import { bakeGroundSnow, capLayer, snowKey, snowPalette } from './snowcover';
 
 export const TREE = { x: 300, baseY: 188, ox: 241, oy: 34, w: 118, h: 156 };
 export const BUSH = { ox: 12, oy: 120, w: 78, h: 52 };
@@ -49,7 +50,6 @@ function pxDisc(g: CanvasRenderingContext2D, cx: number, cy: number, rx: number,
 
 /* ───────── 静的な庭 (壁・芝・飛び石・花壇・葉) ───────── */
 let gardenCv: HTMLCanvasElement | null = null;
-let gardenSnow: HTMLCanvasElement | null = null;
 let gardenHi: HTMLCanvasElement | null = null;
 let lawnHi: HTMLCanvasElement | null = null;
 let gardenSnowHi: HTMLCanvasElement | null = null;
@@ -296,47 +296,8 @@ function bakeGarden(f: FrameCtx) {
   gardenKey = '';
 }
 
-function bakeGardenSnow(f: FrameCtx) {
-  const T = f.ot;
-  if (!gardenSnow) [gardenSnow] = mk(BW, 192);
-  const g = gardenSnow.getContext('2d')!;
-  g.clearRect(0, 0, BW, 192);
-  const hi = T.c('#f6f9ff'), mid = T.c('#dbe5f4'), lo = T.c('#b9c8e2');
-  // 塀の上
-  g.fillStyle = hi; g.fillRect(0, WALL_TOP - 2, BW, 3);
-  for (let x = 0; x < BW; x++) {
-    if (hash(x * 1.7) > 0.5) { g.fillStyle = mid; g.fillRect(x, WALL_TOP + 1, 1, 1 + (hash(x * 3.3) > 0.7 ? 1 : 0)); }
-    if (hash(x * 2.1) > 0.8) { g.fillStyle = hi; g.fillRect(x, WALL_TOP - 3, 1, 1); }
-  }
-  // 芝生
-  for (let y = LAWN_TOP; y < 190; y++) {
-    for (let x = 0; x < BW; x++) {
-      const hole = hash2(x, y, 3) < 0.07;
-      if (hole) continue;
-      const n = hash2(x, y, 4);
-      g.fillStyle = n > 0.97 ? '#ffffff' : n > 0.6 ? hi : n > 0.25 ? mid : lo;
-      if (y < LAWN_TOP + 2 && hash(x * 8.1) > 0.4) g.fillStyle = lo;
-      g.fillRect(x, y, 1, 1);
-    }
-  }
-  // 手前のふくらみ
-  for (let x = 0; x < BW; x++) {
-    const h = 2 + Math.round(Math.abs(Math.sin(x * 0.07)) * 3 + hash(x) * 1.2);
-    g.fillStyle = hi; g.fillRect(x, 190 - h, 1, h);
-    g.fillStyle = mid; g.fillRect(x, 190 - h, 1, 1);
-  }
-  // 窓辺の葉の雪
-  for (const [cx, cy, rx] of [[252, 185, 16], [236, 188, 12], [270, 188, 11]]) {
-    g.fillStyle = hi; g.fillRect(cx - rx + 3, cy - 4, rx * 2 - 6, 2);
-    g.fillStyle = mid; g.fillRect(cx - rx + 5, cy - 2, rx * 2 - 10, 1);
-  }
-  // 飛び石を少しだけ見せる
-  g.clearRect(150, 176, 24, 3);
-  gardenSnowKey = '';
-}
-
 /* ───────── 木・植え込み (風に揺れる) ───────── */
-interface SwayLayer { cv: HTMLCanvasElement; snow: HTMLCanvasElement; key: string; hi?: HTMLCanvasElement; snowHi?: HTMLCanvasElement }
+interface SwayLayer { sk?: string; cv: HTMLCanvasElement; snow: HTMLCanvasElement; key: string; hi?: HTMLCanvasElement; snowHi?: HTMLCanvasElement }
 const treeL: SwayLayer = { cv: document.createElement('canvas'), snow: document.createElement('canvas'), key: '' };
 const bushL: SwayLayer = { cv: document.createElement('canvas'), snow: document.createElement('canvas'), key: '' };
 treeL.cv.width = treeL.snow.width = TREE.w; treeL.cv.height = treeL.snow.height = TREE.h;
@@ -370,23 +331,6 @@ function blob(g: CanvasRenderingContext2D, T: Tinter, cx: number, cy: number, r:
       if (fol.accent && hash2(dx + 50, dy + 50, (seed * 7) | 0) < (fol.accentRate ?? 0)) c = fol.accent[Math.floor(hash2(dx + 50, dy + 50, (seed * 5) | 0) * fol.accent.length)];
       g.fillStyle = T.c(c);
       g.fillRect(cx + dx, cy + dy, 1, 1);
-    }
-  }
-}
-
-function snowCap(src: HTMLCanvasElement, dst: HTMLCanvasElement, T: Tinter) {
-  const w = src.width, h = src.height;
-  const sd = src.getContext('2d')!.getImageData(0, 0, w, h).data;
-  const dg = dst.getContext('2d')!;
-  dg.clearRect(0, 0, w, h);
-  const A = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : sd[(y * w + x) * 4 + 3]);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (A(x, y) > 128 && A(x, y - 1) < 128) {
-        dg.fillStyle = T.c('#f6f9ff'); dg.fillRect(x, y, 1, 1);
-        if (A(x, y + 1) > 128) { dg.fillStyle = hash(x * 7.7 + y) > 0.35 ? T.c('#f6f9ff') : T.c('#d9e4f4'); dg.fillRect(x, y + 1, 1, 1); }
-        if (hash(x * 3.1 + y * 1.3) > 0.6 && A(x, y + 2) > 128) { dg.fillStyle = T.c('#d9e4f4'); dg.fillRect(x, y + 2, 1, 1); }
-      }
     }
   }
 }
@@ -471,7 +415,6 @@ function bakeTree(f: FrameCtx) {
       g.fillRect(x, y, 2, 1); g.fillRect(x + 1, y - 1, 1, 1);
     }
   }
-  snowCap(treeL.cv, treeL.snow, T);
 }
 
 function bakeBush(f: FrameCtx) {
@@ -488,7 +431,6 @@ function bakeBush(f: FrameCtx) {
     [12, 40, 11], [28, 38, 13], [46, 40, 13], [62, 41, 11], [20, 30, 11], [40, 28, 14], [56, 31, 11], [32, 18, 10], [47, 20, 9],
   ];
   blobs.forEach(([cx, cy, r], i) => blob(g, T, cx + 3, cy + 2, r, fol, i * 7.3 + 100, cy > 36 ? -0.25 : cy > 28 ? -0.08 : 0.06));
-  snowCap(bushL.cv, bushL.snow, T);
 }
 
 const BAND = 3;   // 半ドット3行ぶんずつ横ずれさせる (描画回数を減らす)
@@ -620,14 +562,22 @@ export function drawGarden(f: FrameCtx) {
   if (key !== gardenKey || !gardenCv) { bakeGarden(f); gardenHi = scale2x(gardenCv!); gardenKey = key; treeL.key = ''; bushL.key = ''; gardenSnowKey = ''; }
   g.drawImage(lawnHi!, 0, LAWN_TOP, BW, lawnHi!.height / S);
   blit(g, gardenHi!);
-  const sc = f.vis.snowCover;
-  if (sc > 0.02) {
-    if (gardenSnowKey !== key) { bakeGardenSnow(f); gardenSnowHi = scale2x(gardenSnow!); gardenSnowKey = key; }
-    g.globalAlpha = sc; blit(g, gardenSnowHi!); g.globalAlpha = 1;
+  const sc = f.vis.snowCover, depth = f.vis.snowDepth;
+  const sk = sc > 0.02 ? snowKey(f, depth) + '|' + month : '';
+  if (sk) {
+    if (gardenSnowKey !== sk) { gardenSnowHi = scale2x(bakeGroundSnow(f, depth)); gardenSnowKey = sk; }
+    g.globalAlpha = Math.min(1, sc * 1.25); blit(g, gardenSnowHi!); g.globalAlpha = 1;
   }
   drawShadows(f);
-  if (bushL.key !== key) { bakeBush(f); bushL.hi = scale2x(bushL.cv); bushL.snowHi = scale2x(bushL.snow); bushL.key = key; }
-  if (treeL.key !== key) { bakeTree(f); treeL.hi = scale2x(treeL.cv); treeL.snowHi = scale2x(treeL.snow); treeL.key = key; }
+  if (bushL.key !== key) { bakeBush(f); bushL.hi = scale2x(bushL.cv); bushL.key = key; }
+  if (treeL.key !== key) { bakeTree(f); treeL.hi = scale2x(treeL.cv); treeL.key = key; }
+  if (sk) {
+    const P = snowPalette(f);
+    for (const [L, kind] of [[bushL, 'bush'], [treeL, 'tree']] as const) {
+      const k2 = sk + '|' + L.key;
+      if (L.sk !== k2 || !L.snowHi) { capLayer(L.cv, L.snow, P, depth, kind); L.snowHi = scale2x(L.snow); L.sk = k2; }
+    }
+  }
   drawSway(f, bushL, BUSH.ox, BUSH.oy, BUSH.h, 1.7, 0.55);
   drawSway(f, treeL, TREE.ox, TREE.oy, TREE.baseY - TREE.oy - 6, 0, 1);
 }

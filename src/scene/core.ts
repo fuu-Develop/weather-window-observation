@@ -24,11 +24,11 @@ export const HORIZON = 140;
 export interface Vis {
   cloud: number; gray: number; dark: number;
   rain: number; snow: number; fog: number; thunder: number;
-  wind: number; snowCover: number; frost: number; frostLevel: number;
+  wind: number; snowCover: number; snowDepth: number; snowAge: number; frost: number; frostLevel: number;
   humid: number;
 }
 export function newVis(): Vis {
-  return { cloud: 0, gray: 0, dark: 0, rain: 0, snow: 0, fog: 0, thunder: 0, wind: 0, snowCover: 0, frost: 0, frostLevel: 1, humid: 0 };
+  return { cloud: 0, gray: 0, dark: 0, rain: 0, snow: 0, fog: 0, thunder: 0, wind: 0, snowCover: 0, snowDepth: 0, snowAge: 0, frost: 0, frostLevel: 1, humid: 0 };
 }
 const ease = (cur: number, target: number, up: number, down: number, dt: number) =>
   cur + (target - cur) * (1 - Math.exp(-(target > cur ? up : down) * dt));
@@ -49,6 +49,14 @@ export function updateVis(v: Vis, w: World, dt: number, snap = false) {
   const winterish = w.month === 12 || w.month <= 2;
   const coverT = w.kind === 'snow' ? 1 : winterish && w.temp <= 0 ? 0.55 : 0;
   v.snowCover = ease(v.snowCover, coverT, 0.25 * k, 0.3 * k, dt);
+  // 積雪の厚み 0..1: 降り始めは薄く、降り続くほど (降雪の強さ・継続時間・見続けた時間で) 厚くなる。
+  //   ~0.35 未満=うっすら / ~0.7 未満=ふつう / それ以上=たっぷり
+  const snowing = w.kind === 'snow';
+  v.snowAge = snowing ? v.snowAge + dt : Math.max(0, v.snowAge - dt * 2);
+  const depthT = snowing
+    ? clamp(0.16 + w.snowHours * 0.1 + w.intensity * 0.3 + Math.min(0.12, v.snowAge / 900), 0.12, 1)
+    : coverT > 0 ? 0.3 : 0;
+  v.snowDepth = ease(v.snowDepth, depthT, 0.07 * k, 0.04 * k, dt);
   v.frost = ease(v.frost, w.temp <= 3 ? 1 : 0, 0.5 * k, 0.5 * k, dt);
   if (w.temp <= 3) v.frostLevel = w.temp > 0 ? 1 : w.temp > -4 ? 2 : 3;
 }

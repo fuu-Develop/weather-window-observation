@@ -14,6 +14,7 @@ import { AmbientAudio } from './audio';
 import { createHud } from './ui/hud';
 import { createNotebook, localCounts } from './ui/notebook';
 import { pad2 } from './util';
+import { applyPreview, readPreview } from './preview';
 import { makePolaroid, showSnapshot } from './ui/snapshot';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -30,10 +31,14 @@ let place: Place = { city: '', prefName: '', prefCode: null, country: '', lat: D
 let located = false;       // 位置情報の取得を一度でも試したか
 let locating = false;
 let statusMsg = '';
-let world: World = buildWorld(live, new Date());
-const calcWorld = () => buildWorld(live, new Date());
-/** ご当地要素を出すのは「いまの端末の現在地」が日本の都道府県だと分かったときだけ */
-const currentPref = () => (place.source === 'geolocation' && place.prefCode ? PREF_BY_CODE[place.prefCode] ?? null : null);
+let world: World = buildWorld(live, new Date());   // 起動直後に calcWorld() で上書きされる
+const preview = readPreview(location.search);   // 確認用の隠しパラメータ (通常は null)
+const calcWorld = () => {
+  const w = buildWorld(live, new Date());
+  return preview ? applyPreview(w, live, preview) : w;
+};
+/** ご当地要素を出すのは「いまの端末の現在地」が日本の都道府県だと分かったときだけ (確認用パラメータの指定があればそれを優先) */
+const currentPref = () => (preview?.pref ? preview.pref : place.source === 'geolocation' && place.prefCode ? PREF_BY_CODE[place.prefCode] ?? null : null);
 
 /* ───────── HUD ───────── */
 const hud = createHud(hudRoot, {
@@ -190,7 +195,13 @@ function updateSettingsInfo() {
     sun: `${hhmm(live.sunrise)} / ${hhmm(live.sunset)}`,
   });
 }
-void locate();
+if (preview?.pref) {
+  // 確認用パラメータ: 指定の都道府県の「現在地」として表示する (位置情報は取りにいかない)
+  const pf = preview.pref;
+  place = { city: '', prefName: pf.name, prefCode: pf.code, country: '日本', lat: pf.lat, lon: pf.lon, source: 'geolocation' };
+  located = true;
+  void loadWeather();
+} else void locate();
 // 天気は 15〜30 分おき (ゆらぎ付き) に自動更新
 const scheduleWeather = () => setTimeout(() => { void loadWeather(); scheduleWeather(); }, (15 + Math.random() * 15) * 60 * 1000);
 scheduleWeather();

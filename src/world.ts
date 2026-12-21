@@ -20,7 +20,7 @@ export function classifyWeather(code: number): { kind: WeatherKind; intensity: n
 
 export const DEFAULT_LIVE: LiveWeather = {
   kind: 'clear', code: 0, intensity: 0, cloud: 0.1, temp: 18, humidity: 55, pressure: 1013,
-  wind: 2, sunrise: 6 * 60, sunset: 18 * 60, utcOffset: 9 * 3600, tmax: NaN, tmin: NaN, pop: NaN, hourly: [], fetchedAt: 0, offline: true,
+  wind: 2, snowfall: 0, sunrise: 6 * 60, sunset: 18 * 60, utcOffset: 9 * 3600, tmax: NaN, tmin: NaN, pop: NaN, hourly: [], fetchedAt: 0, offline: true,
 };
 
 export function bandOf(min: number, sunrise: number, sunset: number): TimeBand {
@@ -47,6 +47,19 @@ export function localClock(now: Date, utcOffsetSec: number): LocalClock {
   };
 }
 
+const SNOW_CODES = new Set([71, 73, 75, 77, 85, 86]);
+/** 現在の時刻までに雪が何時間続いているか (今日の時間ごとの実測・予報コードから数える) */
+function snowHoursNow(live: LiveWeather, minutes: number): number {
+  if (live.kind !== 'snow') return 0;
+  const h = Math.floor(minutes / 60);
+  let n = 1;
+  const today = live.hourly.slice(0, 24);
+  for (let i = h - 1; i >= 0 && i < today.length; i--) {
+    if (SNOW_CODES.has(today[i].code)) n++; else break;
+  }
+  return n + (minutes % 60) / 60 - 1;
+}
+
 /** 現地の時刻・実際の天気から「いまの世界」を組み立てる */
 export function buildWorld(live: LiveWeather, now: Date): World {
   const clk = localClock(now, live.utcOffset);
@@ -54,6 +67,7 @@ export function buildWorld(live: LiveWeather, now: Date): World {
   return {
     kind: live.kind, intensity: live.intensity, cloud: live.cloud, temp: live.temp,
     humidity: live.humidity, pressure: live.pressure, wind: live.wind,
+    snowHours: snowHoursNow(live, minutes),
     month: clk.month, minutes, sunrise: live.sunrise, sunset: live.sunset,
     band: bandOf(minutes, live.sunrise, live.sunset),
   };

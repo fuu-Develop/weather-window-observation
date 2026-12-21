@@ -29,6 +29,8 @@ export interface LiveWeather {
   humidity: number;
   pressure: number;
   wind: number;      // m/s
+  /** 降雪量 cm/h (Open-Meteo の current.snowfall。無ければ 0) */
+  snowfall: number;
   sunrise: number;   // 現地の 0:00 からの分
   sunset: number;
   utcOffset: number; // 秒
@@ -51,6 +53,8 @@ export interface World {
   humidity: number;
   pressure: number;
   wind: number;
+  /** 雪が降り続いている時間 (時間)。積雪の厚みの目安 */
+  snowHours: number;
   month: number;       // 1..12
   minutes: number;     // 0..1440 (小数可)
   sunrise: number;
