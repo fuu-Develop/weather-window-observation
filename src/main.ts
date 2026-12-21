@@ -9,7 +9,7 @@ import { LiveWeather, Place, WEATHER_LABEL, World } from './types';
 import { DEFAULT_COORDS, approxPlace, fetchWeather, getPosition, reverseGeocode } from './api';
 import { SPECIES, SPECIES_BY_ID } from './data/species';
 import { PREF_BY_CODE, LocalPart, PART_LABEL } from './data/prefectureData';
-import { Discovery, LocalDiscovery, cachedPlaceName, loadSave, writeSave } from './storage';
+import { Discovery, LocalDiscovery, applyBackup, cachedPlaceName, exportBackup, loadSave, parseBackup, requestPersistentStorage, syncFromMirror, writeSave } from './storage';
 import { AmbientAudio } from './audio';
 import { createHud } from './ui/hud';
 import { createNotebook, localCounts } from './ui/notebook';
@@ -48,9 +48,27 @@ const hud = createHud(hudRoot, {
   onRelocate: () => void locate(true),
   onRefreshWeather: () => void loadWeather(true),
   onSnapshot: () => void takeSnapshot(),
+  onExportBackup: () => exportBackup(save),
+  onImportBackup: (text) => {
+    const d = parseBackup(text);
+    if (!d) return '読み取れませんでした。書き出した文字列をそのまま貼り付けてください';
+    applyBackup(save, d);
+    afterSaveReplaced();
+    return null;
+  },
   onResetNotebook: () => { save.discovered = {}; save.local = {}; writeSave(save); refreshBadge(); notebook.refresh(); hud.toast('図鑑をリセットしました'); },
 });
 const notebook = createNotebook(document.body, () => save, currentPref);
+
+/** 図鑑データが差し替わったとき (起動時の自動復元・バックアップの復元) に画面へ反映する */
+function afterSaveReplaced() {
+  audio.setVolume(save.volume);
+  hud.setSound(soundOn, save.volume);
+  refreshBadge(); notebook.refresh();
+}
+// 保存の二重化 (localStorage + IndexedDB): 起動時に自動復元・ミラー、永続ストレージのお願い
+requestPersistentStorage();
+void syncFromMirror(save).then((restored) => { if (restored) { afterSaveReplaced(); hud.toast('保存されていた図鑑データを復元しました'); } });
 
 function refreshBadge() {
   hud.setBadge(Object.keys(save.discovered).filter((k) => k in SPECIES_BY_ID).length, SPECIES.length, localCounts(save).parts);

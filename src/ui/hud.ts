@@ -12,6 +12,10 @@ export interface HudCallbacks {
   onRefreshWeather(): void;
   onResetNotebook(): void;
   onSnapshot(): void;
+  /** 図鑑データのバックアップ文字列 */
+  onExportBackup(): string;
+  /** 復元 (成功なら null、失敗ならメッセージ) */
+  onImportBackup(text: string): string | null;
 }
 
 /** 時間ごとの予報 1 コマ (表示用) */
@@ -65,6 +69,15 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
           <button class="txt-btn s-refresh">天気を今すぐ更新</button>
           <button class="txt-btn danger s-reset">図鑑をリセット</button>
         </div>
+        <div class="s-backup">
+          <h5>図鑑データのバックアップ</h5>
+          <textarea class="bk-text" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="「コピーする」で書き出し。復元はここに貼り付け"></textarea>
+          <div class="bk-btns">
+            <button class="txt-btn bk-copy">コピーする</button>
+            <button class="txt-btn bk-restore">復元する</button>
+          </div>
+          <p class="bk-msg" hidden></p>
+        </div>
         <p class="s-note">天気は Open-Meteo、地名は BigDataCloud から取得しています。位置情報はこの端末の外へ保存されません。</p>
       </div>
     </div>
@@ -96,6 +109,25 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
   $('.s-relocate').addEventListener('click', () => cb.onRelocate());
   $('.h-locbtn').addEventListener('click', () => cb.onRelocate());
   $('.s-refresh').addEventListener('click', () => cb.onRefreshWeather());
+  const bkText = $<HTMLTextAreaElement>('.bk-text'), bkMsg = $('.bk-msg');
+  const bkSay = (m: string, bad = false) => { bkMsg.hidden = false; bkMsg.textContent = m; bkMsg.classList.toggle('bad', bad); };
+  $('.bk-copy').addEventListener('click', async () => {
+    const code = cb.onExportBackup();
+    bkText.value = code;
+    let ok = false;
+    try { await navigator.clipboard.writeText(code); ok = true; } catch { /* 下の方法へ */ }
+    if (!ok) {
+      try { bkText.focus(); bkText.select(); bkText.setSelectionRange(0, code.length); ok = document.execCommand('copy'); } catch { /* ignore */ }
+    }
+    bkSay(ok ? 'コピーしました' : '自動コピーできませんでした。上の文字列を長押し/選択してコピーしてください', !ok);
+  });
+  $('.bk-restore').addEventListener('click', () => {
+    const t = bkText.value.trim();
+    if (!t) { bkSay('復元する文字列を貼り付けてください', true); return; }
+    if (!confirm('いまの図鑑データを、貼り付けた内容で置き換えます。よろしいですか？')) return;
+    const err = cb.onImportBackup(t);
+    if (err) bkSay(err, true); else { bkSay('復元しました'); bkText.value = ''; }
+  });
   $('.s-reset').addEventListener('click', () => { if (confirm('図鑑の記録をすべて消去します。よろしいですか？')) cb.onResetNotebook(); });
 
   // 時間ごとの予報のひらく/とじる (スマホはカード、PC は左上の天気表示をタップ)
