@@ -1,4 +1,14 @@
 /** 「いまの窓」をポラロイド風の1枚画像にして保存・共有する */
+/** スマホ・タブレットか: UA のモバイル判定、または主な入力が指 (pointer: coarse) でホバー不可のタッチ端末 */
+function isMobileDevice(): boolean {
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(ua)) return true;
+  // iPadOS は Macintosh を名乗るので、タッチ点数で見分ける
+  if (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) return true;
+  const mq = (q: string) => typeof matchMedia === 'function' && matchMedia(q).matches;
+  return mq('(pointer: coarse)') && mq('(hover: none)');
+}
+
 export interface SnapInfo {
   date: Date;
   place: string;
@@ -52,7 +62,8 @@ export function showSnapshot(blob: Blob, info: SnapInfo, onClose: () => void) {
   const name = `kokodake-no-mado_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.png`;
   const url = URL.createObjectURL(blob);
   const file = new File([blob], name, { type: 'image/png' });
-  const canShare = typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
+  // 共有シートを使うのはモバイル端末 (スマホ・タブレット) だけ。PC は canShare が true でも直接ダウンロードする
+  const canShare = isMobileDevice() && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
   const wrap = document.createElement('div');
   wrap.className = 'snap-modal';
   wrap.innerHTML = `
