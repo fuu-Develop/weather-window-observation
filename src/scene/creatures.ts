@@ -222,30 +222,37 @@ class Gecko extends Creature {
 /* ───────── 4. カタツムリ ───────── */
 class Snail extends Creature {
   id: SpeciesId = 'snail'; slot: Slot = 'glass';
-  x = 64; y = 148; dir = 1; trail: [number, number][] = [];
+  x = 120; dir = 1; trail: [number, number][] = [];
+  /** ブロック塀の笠木の上面 (這う足の行)。雪がたまる日は出ない */
+  static readonly FOOT = 142;
   protected tick(f: FrameCtx) {
-    this.x += this.dir * 2.6 * f.dt;
-    if (this.x > 166) this.dir = -1;
-    if (this.x < 40) this.dir = 1;
-    this.y = 146 + Math.sin(this.x * 0.06) * 6;
+    this.x += this.dir * 1.9 * f.dt;
+    if (this.x > 176) this.dir = -1;
+    if (this.x < 100) this.dir = 1;
     const last = this.trail[this.trail.length - 1];
     if (!last || Math.abs(last[0] - this.x) >= 1) {
-      this.trail.push([Math.round(this.x), Math.round(this.y)]);
-      if (this.trail.length > 70) this.trail.shift();
+      this.trail.push([Math.round(this.x), 0]);
+      if (this.trail.length > 60) this.trail.shift();
     }
   }
   draw(f: FrameCtx) {
     const { g } = f;
-    g.globalAlpha = clamp(this.presence, 0, 1);
-    // 這った跡
-    g.fillStyle = '#e8f2ff';
+    const a = clamp(this.presence, 0, 1);
+    const x = Math.round(this.x), y = Snail.FOOT - 6;     // スプライトの最下行 (輪郭) が笠木の上に乗る
+    const dir = this.dir;
+    // 落ち影: くっきりした 3 段 (笠木の上面と、その前面に落ちる)
+    const shadow = (yy: number, x0: number, x1: number, al: number) => {
+      g.fillStyle = `rgba(48,34,26,${(al * a).toFixed(3)})`; g.fillRect(x + x0 * dir - (dir < 0 ? x1 - x0 : 0), yy, x1 - x0, 1);
+    };
+    shadow(Snail.FOOT, -10, 11, 0.5); shadow(Snail.FOOT + 1, -9, 13, 0.4); shadow(Snail.FOOT + 2, -7, 12, 0.22);
+    // 這った跡: 笠木の上にうっすら光る粘液の線
+    g.fillStyle = '#eaf3ff';
     for (let i = 0; i < this.trail.length; i++) {
-      g.globalAlpha = clamp(this.presence, 0, 1) * 0.28 * (i / this.trail.length);
-      g.fillRect(this.trail[i][0] - (this.dir > 0 ? 10 : -9), this.trail[i][1] + 4, 1, 1);
+      g.globalAlpha = a * 0.34 * (i / this.trail.length);
+      g.fillRect(this.trail[i][0] - (dir > 0 ? 10 : -9), Snail.FOOT - 1, 1, 1);
     }
-    g.globalAlpha = clamp(this.presence, 0, 1);
-    const x = Math.round(this.x), y = Math.round(this.y);
-    drawSprite(g, SNAIL, x - 12, y - 8, { flip: this.dir < 0, tint: f.it });
+    g.globalAlpha = a;
+    drawSprite(g, SNAIL, x - 12, y - 8, { flip: dir < 0, tint: f.ot });
     g.globalAlpha = 1;
     this.rects = [{ x: x - 12, y: y - 8, w: 24, h: 16 }];
   }
@@ -255,6 +262,8 @@ class Snail extends Creature {
 class Frog extends Creature {
   id: SpeciesId = 'frog'; slot: Slot = 'outside';
   croakT = -10; next = 4; blinkT = -10;
+  /** 飛び石 (手前から 2 つめ) の右はしにちょこんと座る */
+  static readonly X = 143; static readonly FOOT = 181;
   protected tick(f: FrameCtx) {
     if (f.t > this.next && this.presence > 0.9) {
       if (Math.random() < 0.55) { this.croakT = f.t; hooks.onVoice('frog'); } else this.blinkT = f.t;
@@ -266,19 +275,22 @@ class Frog extends Creature {
     const e = easeOut(this.presence);
     const croaking = t - this.croakT < 0.7 && Math.floor((t - this.croakT) * 8) % 2 === 0;
     const breath = Math.floor(t * 0.9) % 3 === 0 && (t * 0.9) % 1 < 0.35;
-    const fr = croaking || breath ? FROG[1] : FROG[0];
-    let y = 171 + (1 - e) * 8;
+    const blinking = t - this.blinkT < 0.15;
+    const fr = blinking ? FROG[2] : croaking || breath ? FROG[1] : FROG[0];
+    let y = Frog.FOOT - 14 + (1 - e) * 8;
     const pk = this.poked(f, 0.45);
-    if (pk >= 0) y -= Math.sin(pk * Math.PI) * 6;
-    const x = 246;
-    g.globalAlpha = clamp(this.presence * 1.5, 0, 1);
+    const hop = pk >= 0 ? Math.sin(pk * Math.PI) * 6 : 0;
+    y -= hop;
+    const x = Frog.X, a = clamp(this.presence * 1.5, 0, 1);
+    // 接地の落ち影 (濡れた石の上。ジャンプ中は小さく薄く)
+    const k = 1 - hop / 8;
+    g.fillStyle = `rgba(24,36,48,${(0.5 * a * k).toFixed(3)})`; g.fillRect(x + 4, Frog.FOOT + 1, 17, 1);
+    g.fillStyle = `rgba(24,36,48,${(0.36 * a * k).toFixed(3)})`; g.fillRect(x + 5, Frog.FOOT + 2, 17, 1);
+    g.fillStyle = `rgba(24,36,48,${(0.2 * a * k).toFixed(3)})`; g.fillRect(x + 8, Frog.FOOT + 3, 14, 1);
+    g.globalAlpha = a;
     drawSprite(g, fr, x, y, { tint: f.ot });
-    if (t - this.blinkT < 0.15) {
-      g.fillStyle = f.ot.c('#6fc24c');
-      g.fillRect(x + 3, Math.round(y) + 2, 2, 1); g.fillRect(x + 8, Math.round(y) + 2, 2, 1);
-    }
     g.globalAlpha = 1;
-    this.rects = [{ x, y: Math.round(y), w: 14, h: 11 }];
+    this.rects = [{ x: x + 1, y: Math.round(y), w: 23, h: 16 }];
   }
 }
 

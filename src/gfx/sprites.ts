@@ -68,36 +68,52 @@ export const SNAIL = build(24, 16, { o: '#5b4030', S: '#c98a4a', H: '#e8b878', s
   for (let a = 0; a < 6.3; a += 0.15) set(9 + 6.2 * Math.cos(a), 6.5 + 6.2 * Math.sin(a) + 0.3, a > 0.2 && a < 2.9 ? 's' : 'S');
 });
 
-/* ───────── アマガエル (右向き・座り) ───────── */
-export const FROG = [
-  sprite([
-    '...oo.oo.....',
-    '..oYYooYYo...',
-    '.oGYpGGYpGo..',
-    '.oGGGGGGGGGo.',
-    'oGGGGGGGGGGGyo',
-    'oGGGGGGGGGGGGo',
-    'oGGLLLLLLGGGGo',
-    '.oGLLLLLLLGGo.',
-    '.oGGLLLLLGGGo.',
-    'oGGoGGGGGGoGGo',
-    'ooo.oooooo.ooo',
-  ].map((r) => r.slice(0, 14)), { o: '#2c5a26', G: '#6fc24c', Y: '#f2d24a', p: '#16210f', L: '#d6f0a6', y: '#2c5a26' }),
-  // のどをふくらませる
-  sprite([
-    '...oo.oo.....',
-    '..oYYooYYo...',
-    '.oGYpGGYpGo..',
-    '.oGGGGGGGGGo.',
-    'oGGGGGGGGGGGyo',
-    'oGGGGGGGGGGGGo',
-    'oGGLLLLLLGGGGo',
-    '.oGLLLLLLLGGo.',
-    '.oGGLLLLLGGGo.',
-    'oGGoGGGGGGoGGo',
-    'ooo.oooooo.ooo',
-  ].map((r) => r.slice(0, 14)), { o: '#2c5a26', G: '#6fc24c', Y: '#f2d24a', p: '#16210f', L: '#f0ffd0', y: '#2c5a26' }),
-];
+/* ───────── アマガエル (右向き・しゃがみ) ─────────
+ * 1px = 1 ドット。後ろ足を折りたたんで座り、前足で地面に手をつく。
+ * 頭の上に飛び出た大きな黒い目 (金の縁・白いハイライト)、お腹は淡いクリーム、背中は 4 階調の緑 */
+const FROGPAL = {
+  o: '#244a22', G: '#6fc24c', g: '#9be06a', h: '#d2f59a', d: '#4a9a3a', D: '#2f6e2c',
+  W: '#f6f3d4', w: '#d9d6a8', e: '#10140c', E: '#ffffff', r: '#e6c84a', s: '#35591f', m: '#3a6a28',
+};
+function frogFrame(throat: boolean, blink: boolean) {
+  return build(25, 17, FROGPAL, ({ set, ell, line }) => {
+    // 胴 (背中の丸み) と頭
+    ell(11, 9.6, 7.2, 4.4, 'G');
+    ell(19, 9.6, 4.6, 3, 'G'); set(23, 10, 'G');
+    // 後ろ足: 折りたたんだ太もも (大きなふくらみ) → すね → 足先が前へ。ふくらみの縁を濃い線で分ける
+    ell(6.5, 10.6, 5, 3.9, 'G');
+    for (let a = -1.0; a <= 1.65; a += 0.07) set(6.5 + 5.3 * Math.cos(a), 10.6 + 4.2 * Math.sin(a), 'D');
+    ell(6, 8.6, 3.2, 1.3, 'g'); set(5, 8, 'h'); set(6, 8, 'h');
+    ell(8.5, 13.2, 4.6, 1.1, 'd'); line(4, 14, 13, 14, 'd'); line(5, 13, 13, 13, 'd');
+    set(12, 12, 'd');
+    for (const x of [14, 15, 16, 17]) set(x, 14, 'g');
+    set(15, 14, 'D'); set(14, 13, 'g'); set(17, 13, 'g');
+    // 背中のつやと斑
+    ell(11, 6.2, 5, 1.2, 'g'); line(9, 5, 12, 5, 'h');
+    for (const [x, y] of [[9, 8], [13, 8], [15, 7], [11, 10], [4, 11]] as const) set(x, y, 'd');
+    // お腹と喉 (淡いクリーム)
+    ell(15.5, 12.2, 3.6, 1.6, 'W'); line(13, 13, 18, 13, 'w');
+    ell(20.5, 11.4, 2.6, 1.2, 'W');
+    if (throat) { ell(20.5, 12.4, 3.4, 2.6, 'W'); ell(20.5, 13.4, 2.8, 1, 'w'); }
+    // 前足: 胸から地面へ、指を 3 本ひろげて手をつく
+    line(16, 11, 17, 14, 'G'); line(17, 11, 18, 14, 'G'); line(16, 12, 16, 14, 'd');
+    for (const x of [17, 18, 19, 20]) set(x, 14, 'g'); set(19, 14, 'D'); set(20, 13, 'g');
+    // くち・鼻・目を通る黒褐色のすじ
+    line(23, 10, 17, 10.6, 'm'); set(22, 8, 'D');
+    line(22, 7, 20, 7, 's'); line(15, 7.4, 9, 8.4, 's');
+    // 目: 頭の上に飛び出した大きな 2 つの目 (金の縁・黒いひとみ・白いハイライト)
+    const eye = (cx: number, cy: number) => {
+      ell(cx, cy, 3.1, 3, 'G');
+      if (blink) { line(cx - 2, cy, cx + 2, cy, 'D'); line(cx - 2, cy + 1, cx + 2, cy + 1, 'g'); return; }
+      ell(cx, cy, 2.3, 2.3, 'r');                 // 金色のふち
+      ell(cx + 0.4, cy + 0.4, 1.8, 1.8, 'e');     // 大きな黒いひとみ
+      set(cx - 1, cy - 1, 'E'); set(cx - 1, cy, 'E'); set(cx, cy - 1, 'E');   // まぶたのハイライト
+      set(cx - 2, cy - 2, 'h'); set(cx - 1, cy - 2, 'h');
+    };
+    eye(14.5, 4.5); eye(20, 4.5);
+  });
+}
+export const FROG = [frogFrame(false, false), frogFrame(true, false), frogFrame(false, true)];
 
 /* ───────── ミミズク (正面・眠っている) ───────── */
 const OWL_PAL = { o: '#33231a', B: '#7e5c3c', D: '#5a402a', L: '#a07a50', C: '#dcc79e', S: '#b89868', F: '#d2b07c', e: '#2a1a10', y: '#e0a040', f: '#c89040' };
