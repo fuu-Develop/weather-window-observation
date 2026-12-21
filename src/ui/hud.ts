@@ -1,6 +1,7 @@
 import { ICON, UI_ICON } from '../gfx/sprites';
 import { spriteToCanvas, Sprite } from '../gfx/sprite';
-import { BAND_LABEL, WEATHER_LABEL, World } from '../types';
+import { BAND_LABEL, WEATHER_LABEL, WeatherKind, World } from '../types';
+import { moonIcon } from '../gfx/moonicon';
 import { fmtMinutes } from '../util';
 
 export interface HudCallbacks {
@@ -10,7 +11,11 @@ export interface HudCallbacks {
   onRelocate(): void;
   onRefreshWeather(): void;
   onResetNotebook(): void;
+  onSnapshot(): void;
 }
+
+/** 時間ごとの予報 1 コマ (表示用) */
+export interface HourlyView { label: string; kind: WeatherKind; day: boolean; temp: number; pop: number }
 
 export interface HudInfo {
   /** 都道府県 (空なら非表示) */
@@ -22,6 +27,10 @@ export interface HudInfo {
   /** 「位置情報を許可して…」ボタンを出すか */
   needLocation: boolean;
   locating: boolean;
+  /** 太陽が出ていない時間か (晴れアイコンを月にする) */
+  night: boolean;
+  /** 月齢 0..1 */
+  moonPhase: number;
 }
 
 const icon = (s: Sprite, scale = 2) => spriteToCanvas(s, scale);
@@ -31,7 +40,8 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
     <div class="hud-tl" aria-live="polite">
       <div class="h-place"><span class="h-pref"></span><span class="h-name">…</span></div>
       <div class="h-clock"><span class="h-time">--:--</span><span class="h-band"></span></div>
-      <div class="h-wx"><span class="h-wicon"></span><span class="h-wlabel"></span><span class="h-temp"></span><span class="h-hum"></span><span class="h-pres"></span><span class="h-wind"></span></div>
+      <div class="h-wx" role="button" tabindex="0" title="タップで今後24時間の天気"><span class="h-wicon"></span><span class="h-wlabel"></span><span class="h-temp"></span><span class="h-hum"></span><span class="h-pres"></span><span class="h-wind"></span><span class="h-chev">▾</span></div>
+      <div class="hourly hr-pc" aria-label="今後24時間の天気"></div>
       <div class="h-status"></div>
       <button class="h-locbtn" hidden>📍 位置情報を許可して現在の空を見る</button>
     </div>
@@ -40,6 +50,7 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
         <input class="vol" type="range" min="0" max="100" value="60" aria-label="音量" />
         <button class="ibtn sound-btn" aria-label="環境音のオン/オフ" title="環境音"></button>
       </div>
+      <button class="ibtn cam-btn" aria-label="いまの窓を画像で保存" title="いまの窓を画像で保存"></button>
       <button class="ibtn book-btn" aria-label="フィールドノート" title="フィールドノート"><span class="badge">0</span></button>
       <button class="ibtn gear-btn" aria-label="設定" title="設定"></button>
       <div class="pop settings" hidden>
@@ -57,16 +68,22 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
         <p class="s-note">天気は Open-Meteo、地名は BigDataCloud から取得しています。位置情報はこの端末の外へ保存されません。</p>
       </div>
     </div>
-    <div class="fc-card" aria-label="今日の天気予報">
+    <div class="fc-wrap">
+    <div class="fc-card" role="button" tabindex="0" aria-label="今日の天気予報 (タップで今後24時間)">
+      <span class="fc-chev">▾</span>
       <div class="fc-col"><span class="fc-k">最高 / 最低</span><span class="fc-v"><b class="fc-max">--</b><i>/</i><b class="fc-min">--</b><small>℃</small></span></div>
       <div class="fc-col"><span class="fc-k">降水確率</span><span class="fc-v"><b class="fc-pop">--</b><small>%</small></span></div>
       <div class="fc-col"><span class="fc-k">日の出 / 日の入</span><span class="fc-v"><b class="fc-sr">--:--</b><i>/</i><b class="fc-ss">--:--</b></span></div>
+    </div>
+    <div class="hourly hr-mb" aria-label="今後24時間の天気"></div>
     </div>
     <div class="hint" hidden></div>
     <div class="toast" hidden></div>`;
   const $ = <T extends HTMLElement>(s: string) => root.querySelector(s) as T;
   const soundBtn = $('.sound-btn'), vol = $<HTMLInputElement>('.vol');
   const gearBtn = $('.gear-btn'), settings = $('.settings'), bookBtn = $('.book-btn');
+  const camBtn = $('.cam-btn');
+  camBtn.append(icon(UI_ICON.camera)); camBtn.addEventListener('click', () => cb.onSnapshot());
   bookBtn.prepend(icon(UI_ICON.book)); gearBtn.append(icon(UI_ICON.gear));
   let soundOn = false;
   const setSoundIcon = () => { soundBtn.replaceChildren(icon(soundOn ? UI_ICON.soundOn : UI_ICON.soundOff)); soundBtn.classList.toggle('on', soundOn); };
@@ -80,6 +97,19 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
   $('.h-locbtn').addEventListener('click', () => cb.onRelocate());
   $('.s-refresh').addEventListener('click', () => cb.onRefreshWeather());
   $('.s-reset').addEventListener('click', () => { if (confirm('図鑑の記録をすべて消去します。よろしいですか？')) cb.onResetNotebook(); });
+
+  // 時間ごとの予報のひらく/とじる (スマホはカード、PC は左上の天気表示をタップ)
+  let hourlyOpen = false;
+  const hourlyEls = [$('.hr-pc'), $('.hr-mb')];
+  const setHourlyOpen = (o: boolean) => {
+    hourlyOpen = o;
+    for (const e of hourlyEls) e.classList.toggle('open', o);
+    $('.fc-card').classList.toggle('open', o); $('.h-wx').classList.toggle('open', o);
+  };
+  for (const el of [$('.fc-card'), $('.h-wx')]) {
+    el.addEventListener('click', () => setHourlyOpen(!hourlyOpen));
+    el.addEventListener('keydown', (e) => { const k = (e as KeyboardEvent).key; if (k === 'Enter' || k === ' ') { e.preventDefault(); setHourlyOpen(!hourlyOpen); } });
+  }
 
   let lastIcon = '';
   let toastTimer = 0;
@@ -101,7 +131,10 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
       lb.hidden = !info.needLocation;
       lb.disabled = info.locating;
       lb.textContent = info.locating ? '位置情報を取得しています…' : '📍 位置情報を許可して現在の空を見る';
-      if (lastIcon !== w.kind) { lastIcon = w.kind; $('.h-wicon').replaceChildren(icon(ICON[w.kind])); }
+      // 夜の晴れは太陽ではなく、いまの月齢の月
+      const useMoon = info.night && w.kind === 'clear';
+      const ik = useMoon ? `moon${Math.round(info.moonPhase * 30)}` : w.kind;
+      if (lastIcon !== ik) { lastIcon = ik; $('.h-wicon').replaceChildren(useMoon ? moonIcon(info.moonPhase, 2) : icon(ICON[w.kind])); }
     },
     /** スマホ縦画面の窓の下に出すミニ天気予報 (PC では CSS で非表示) */
     setForecast(f: { tmax: number; tmin: number; pop: number; sunrise: number; sunset: number; ready: boolean }) {
@@ -110,6 +143,22 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
       $('.fc-pop').textContent = t(f.pop);
       $('.fc-sr').textContent = f.ready ? fmtMinutes(f.sunrise) : '--:--';
       $('.fc-ss').textContent = f.ready ? fmtMinutes(f.sunset) : '--:--';
+    },
+    /** 今後24時間 (3時間おき) の予報。夜の晴れは月アイコン */
+    setHourly(items: HourlyView[], moonPhase: number) {
+      for (const el of hourlyEls) {
+        el.replaceChildren(...items.map((it, i) => {
+          const col = document.createElement('div'); col.className = 'hr-col';
+          const t = document.createElement('span'); t.className = 'hr-t'; t.textContent = i === 0 ? 'いま' : it.label;
+          const ic = document.createElement('span'); ic.className = 'hr-i';
+          ic.append(!it.day && it.kind === 'clear' ? moonIcon(moonPhase, 2) : icon(ICON[it.kind]));
+          const tp = document.createElement('span'); tp.className = 'hr-temp'; tp.textContent = `${Math.round(it.temp)}°`;
+          const pp = document.createElement('span'); pp.className = 'hr-pop'; pp.textContent = Number.isFinite(it.pop) ? `${Math.round(it.pop)}%` : '--';
+          col.append(t, ic, tp, pp);
+          return col;
+        }));
+        if (!items.length) el.textContent = '予報を取得できていません';
+      }
     },
     setSound(on: boolean, volume: number) {
       soundOn = on; setSoundIcon(); vol.value = String(Math.round(volume * 100));

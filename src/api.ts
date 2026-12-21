@@ -1,4 +1,4 @@
-import { LiveWeather, Place } from './types';
+import { HourlyPoint, LiveWeather, Place } from './types';
 import { classifyWeather } from './world';
 import { GeoName, cachedPlaceName, storePlaceName } from './storage';
 import { nearestPref, prefByIso, prefByName } from './data/prefectureData';
@@ -25,13 +25,25 @@ const hhmm = (iso: string) => {
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 
+function parseHourly(h: any): HourlyPoint[] {
+  const t: string[] = h?.time ?? [];
+  return t.map((time, i) => ({
+    t: time,
+    code: num(h.weather_code?.[i]),
+    temp: num(h.temperature_2m?.[i]),
+    pop: num(h.precipitation_probability?.[i]),
+    day: h.is_day ? h.is_day[i] === 1 : true,
+  })).filter((p) => Number.isFinite(p.code) && Number.isFinite(p.temp));
+}
+
 /** Open-Meteo (キー不要) から現在の気象と日の出・日の入りを取得 */
 export async function fetchWeather(lat: number, lon: number): Promise<LiveWeather> {
   const url =
     'https://api.open-meteo.com/v1/forecast' +
     `?latitude=${lat}&longitude=${lon}` +
-    '&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code' +
-    '&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&wind_speed_unit=ms&forecast_days=1';
+    '&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code,is_day' +
+    '&hourly=weather_code,temperature_2m,precipitation_probability,is_day' +
+    '&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&wind_speed_unit=ms&forecast_days=2';
   const j = await fetchJson(url);
   const c = j.current;
   if (!c) throw new Error('no current data');
@@ -48,6 +60,7 @@ export async function fetchWeather(lat: number, lon: number): Promise<LiveWeathe
     tmax: num(j.daily?.temperature_2m_max?.[0]),
     tmin: num(j.daily?.temperature_2m_min?.[0]),
     pop: num(j.daily?.precipitation_probability_max?.[0]),
+    hourly: parseHourly(j.hourly),
     fetchedAt: Date.now(), offline: false,
   };
 }

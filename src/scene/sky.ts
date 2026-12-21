@@ -127,11 +127,24 @@ export function drawSky(f: FrameCtx) {
   // 月 (夜)
   if (sky.moonU !== null && sky.night > 0.15) {
     const u = sky.moonU;
-    const mx = Math.round(lerp(34, 312, u));
+    const mx = moonX(u);
     const my = Math.round(HORIZON - 6 - Math.sin(Math.PI * u) * 88);
     const a = clamp(sky.night * 1.3, 0, 1) * (1 - clamp(vis.gray * 1.1 + vis.fog * 0.6, 0, 0.9));
     drawMoon(f, mx, my, a, moonPhase(f.now));
   }
+}
+
+/**
+ * 夜の月の x 座標。中央の柱 (x≈188〜196) に重ならないよう、夜の前半は左のガラス面、
+ * 後半は右のガラス面の中ほどに留まり、真夜中ごろ短い時間で柱の裏を通って移る。
+ */
+function moonX(u: number): number {
+  const d = 0.03;
+  let x: number;
+  if (u < 0.5 - d) x = lerp(36, 152, u / (0.5 - d));
+  else if (u > 0.5 + d) x = lerp(238, 340, (u - 0.5 - d) / (0.5 - d));
+  else x = lerp(152, 238, (u - (0.5 - d)) / (2 * d));
+  return Math.round(x);
 }
 
 function disc(f: FrameCtx, cx: number, cy: number, r: number) {

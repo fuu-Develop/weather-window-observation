@@ -8,6 +8,17 @@ export const BAND_LABEL: Record<TimeBand, string> = {
   morning: '朝', day: '昼', evening: '夕', night: '夜',
 };
 
+/** 時間ごとの予報 1 件 (現地時刻) */
+export interface HourlyPoint {
+  /** 'YYYY-MM-DDTHH:00' (現地時刻) */
+  t: string;
+  code: number;
+  temp: number;
+  /** 降水確率 % (取得できなければ NaN) */
+  pop: number;
+  day: boolean;
+}
+
 /** Open-Meteo から得た (または既定の) 現実の気象 */
 export interface LiveWeather {
   kind: WeatherKind;
@@ -25,6 +36,8 @@ export interface LiveWeather {
   tmax: number;
   tmin: number;
   pop: number;
+  /** 今日から明日までの時間ごとの予報 */
+  hourly: HourlyPoint[];
   fetchedAt: number;
   offline: boolean;  // 取得できずに既定値で動いている
 }

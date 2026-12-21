@@ -209,17 +209,40 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 @media (max-width: 900px) { .nb-region + .nb-pref, .nb-pref { width: 100%; margin-right: 0; } }
 @media (max-width: 720px) { .nb-slots { grid-template-columns: 1fr; } .nb-slot { flex-direction: row; } .nb-sico { flex: none; width: 90px; } }
 
-/* ── ミニ天気予報カード (スマホ縦画面の窓の下の余白。PC では出さない) ── */
-.fc-card { display: none; }
+/* ── ミニ天気予報カード + 時間ごとの予報 (スマホ縦画面の窓の下の余白。PC のカードは出さない) ── */
+.fc-wrap, .fc-card { display: none; }
+.h-wx { pointer-events: auto; cursor: pointer; }
+.h-chev, .fc-chev { font-size: 10px; opacity: 0.7; transition: transform 0.25s; margin-left: 2px; }
+.h-wx.open .h-chev, .fc-card.open .fc-chev { transform: rotate(180deg); }
+
+.hourly {
+  display: flex; gap: 2px; overflow-x: auto; max-height: 0; opacity: 0; padding: 0 6px; margin: 0;
+  border-radius: 6px; pointer-events: none; border: 1px solid transparent;
+  background: linear-gradient(180deg, rgba(48, 33, 24, 0.78), rgba(30, 20, 14, 0.78));
+  transition: max-height 0.35s ease, opacity 0.3s ease, padding 0.3s ease, margin 0.3s ease;
+  scrollbar-width: thin; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.hourly.open { max-height: 130px; opacity: 0.96; padding: 8px 6px; border-color: var(--panel-line); pointer-events: auto; }
+.hr-col { flex: 1 0 46px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.hr-t { font-size: 10px; color: var(--ink-dim); }
+.hr-i canvas { display: block; }
+.hr-temp { font-size: 14px; }
+.hr-pop { font-size: 10px; color: #9fd0ff; }
+.hr-pc { margin-top: 6px; width: 400px; }
+.hr-mb { display: none; }
+
 @media (max-width: 720px) and (orientation: portrait) {
+  .hr-pc { display: none; }
+  .fc-wrap { display: flex; flex-direction: column; gap: 8px; position: absolute; left: 50%; transform: translateX(-50%); top: calc(var(--cv-bottom, 60%) + 18px); width: min(94vw, 400px); }
+  .hr-mb { display: flex; }
   .fc-card {
-    display: flex; gap: 0; position: absolute; left: 50%; transform: translateX(-50%);
-    top: calc(var(--cv-bottom, 60%) + 18px); width: min(92vw, 380px);
-    padding: 9px 4px; border-radius: 6px;
+    display: flex; gap: 0; position: relative;
+    padding: 9px 4px; border-radius: 6px; cursor: pointer;
     background: linear-gradient(180deg, rgba(52, 36, 26, 0.72), rgba(34, 22, 15, 0.72));
     border: 1px solid var(--panel-line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 230, 190, 0.08);
-    color: var(--ink); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); pointer-events: none; opacity: 0.94;
+    color: var(--ink); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); opacity: 0.94; pointer-events: auto;
   }
+  .fc-chev { position: absolute; right: 6px; top: 2px; }
   .fc-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0 4px; }
   .fc-col + .fc-col { border-left: 1px dashed rgba(246, 226, 186, 0.22); }
   .fc-k { font-size: 10px; color: var(--ink-dim); letter-spacing: 0.04em; }
@@ -231,5 +254,15 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .toast { bottom: 8%; } .hint { bottom: 6%; }
 }
 
+/* ── ポラロイド画像のプレビュー ── */
+.snap-modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(12, 7, 4, 0.72); backdrop-filter: blur(3px); padding: 14px; animation: snapin 0.25s ease; }
+@keyframes snapin { from { opacity: 0; } to { opacity: 1; } }
+.snap-card { max-width: min(92vw, 520px); max-height: 94vh; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.snap-img { max-width: 100%; max-height: 72vh; border-radius: 3px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6); transform: rotate(-1deg); -webkit-touch-callout: default; user-select: auto; }
+.snap-note { margin: 0; font-size: 11px; color: var(--ink-dim); }
+.snap-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.snap-actions .txt-btn { min-width: 96px; }
+.snap-actions .txt-btn { text-align: center; }
 .s-brand { margin: 0 0 10px; font-size: 13px; color: var(--accent); letter-spacing: 0.06em; }
 .s-brand small { display: block; margin-top: 2px; font-size: 10px; color: var(--ink-dim); letter-spacing: 0.04em; }
+.fc-wrap:has(.hourly.open) ~ .hint, .hud-tl:has(.hourly.open) ~ .hint { opacity: 0 !important; }

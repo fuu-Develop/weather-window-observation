@@ -4,7 +4,7 @@ import { BW, BH, S } from './scene/core';
 import { Scene } from './scene/scene';
 import { hooks as creatureHooks, Creature } from './scene/creatures';
 import { hooks as weatherHooks } from './scene/weatherfx';
-import { DEFAULT_LIVE, buildWorld } from './world';
+import { DEFAULT_LIVE, buildWorld, classifyWeather, localClock, moonPhase } from './world';
 import { LiveWeather, Place, WEATHER_LABEL, World } from './types';
 import { DEFAULT_COORDS, approxPlace, fetchWeather, getPosition, reverseGeocode } from './api';
 import { SPECIES, SPECIES_BY_ID } from './data/species';
@@ -14,6 +14,7 @@ import { AmbientAudio } from './audio';
 import { createHud } from './ui/hud';
 import { createNotebook, localCounts } from './ui/notebook';
 import { pad2 } from './util';
+import { makePolaroid, showSnapshot } from './ui/snapshot';
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -41,6 +42,7 @@ const hud = createHud(hudRoot, {
   onOpenNotebook: () => notebook.open(),
   onRelocate: () => void locate(true),
   onRefreshWeather: () => void loadWeather(true),
+  onSnapshot: () => void takeSnapshot(),
   onResetNotebook: () => { save.discovered = {}; save.local = {}; writeSave(save); refreshBadge(); notebook.refresh(); hud.toast('図鑑をリセットしました'); },
 });
 const notebook = createNotebook(document.body, () => save, currentPref);
@@ -134,7 +136,49 @@ function placeText() {
   const base = place.prefName ? `${place.prefName} ${place.city}`.trim() : [place.city, place.country].filter(Boolean).join(', ');
   return (base || '現在地') + (place.source === 'cache' ? ' (前回の現在地)' : '');
 }
+/** 今後24時間 (3時間おき) の予報を、いまの現地時刻から切り出して HUD に渡す */
+let hourlyKey = '';
+function updateHourly(force = false) {
+  const c = localClock(new Date(), live.utcOffset);
+  const hh = Math.floor(c.minutes / 60);
+  const nowKey = `${c.year}-${pad2(c.month)}-${pad2(c.day)}T${pad2(hh)}:00`;
+  const key = nowKey + '|' + live.fetchedAt;
+  if (!force && key === hourlyKey) return;
+  hourlyKey = key;
+  let i = live.hourly.findIndex((p) => p.t >= nowKey);
+  if (i < 0) i = 0;
+  const items = [];
+  for (let k = 0; k < 8; k++) {
+    const p = live.hourly[i + k * 3];
+    if (!p) break;
+    const h = parseInt(p.t.slice(11, 13), 10);
+    items.push({ label: `${h}時`, kind: classifyWeather(p.code).kind, day: p.day, temp: p.temp, pop: p.pop });
+  }
+  hud.setHourly(items, moonPhase(new Date()));
+}
+setInterval(() => updateHourly(), 60 * 1000);
+
+/** いまの窓をポラロイド風の画像にする */
+let snapBusy = false;
+async function takeSnapshot() {
+  if (snapBusy) return;
+  snapBusy = true;
+  try {
+    const known = place.source !== 'default';
+    const placeText = known ? (place.prefName ? `${place.prefName} ${place.city}`.trim() : [place.city, place.country].filter(Boolean).join(' ')) : '位置情報なし';
+    const info = { date: new Date(), place: placeText || '現在地', weather: `${WEATHER_LABEL[world.kind]} ${world.temp.toFixed(1)}℃` };
+    scene.render(scene.frame(world, 0, info.date, currentPref()));   // 最新の絵で撮る
+    const blob = await makePolaroid(scene.buf, info);
+    showSnapshot(blob, info, () => { snapBusy = false; });
+  } catch (e) {
+    console.warn('snapshot failed', e);
+    hud.toast('画像を作れませんでした');
+    snapBusy = false;
+  }
+}
+
 function updateForecast() {
+  updateHourly(true);
   hud.setForecast({ tmax: live.tmax, tmin: live.tmin, pop: live.pop, sunrise: live.sunrise, sunset: live.sunset, ready: live.fetchedAt > 0 });
 }
 function updateSettingsInfo() {
@@ -162,7 +206,9 @@ function resize() {
   // 内部は S 倍密度。表示は内部ピクセルの整数倍 (縮小時のみ滑らかに縮める)
   const BWp = BW * S, BHp = BH * S;
   // PC では窓いっぱいまで拡大 (整数倍でないときはなめらかに補間してドットの太さムラを防ぐ)
-  const s = Math.min(sw / BWp, sh / BHp) * 0.94;
+  // スマホ縦画面は左右の余白をほとんど詰めて、窓を画面幅いっぱいに広げる
+  const narrow = window.innerWidth <= 720 && window.innerHeight > window.innerWidth;
+  const s = Math.min(sw / BWp, sh / BHp) * (narrow ? 0.995 : 0.94);
   canvas.width = Math.round(BWp * s); canvas.height = Math.round(BHp * s);
   canvas.style.width = `${canvas.width / dpr}px`; canvas.style.height = `${canvas.height / dpr}px`;
   // 窓の下の余白に置くミニ予報カードの位置 (縦画面のスマホ用)
@@ -263,6 +309,7 @@ function loop(now: number) {
       pref: known ? place.prefName : '',
       city: !located ? '現在地を探しています…' : known ? (place.city || place.country || (place.prefName ? '' : '現在地')) : '位置情報なし',
       world, needLocation: located && place.source !== 'geolocation', locating,
+      night: !(world.minutes >= world.sunrise && world.minutes <= world.sunset), moonPhase: moonPhase(new Date()),
       status: !navigator.onLine ? 'オフライン: 最後に取得した天気を表示中' : place.source === 'default' && located ? statusMsg || '横浜の空を表示中' : statusMsg,
     });
     updateSettingsInfo();

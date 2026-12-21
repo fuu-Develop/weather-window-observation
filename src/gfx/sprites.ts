@@ -244,6 +244,10 @@ export const UI_ICON = {
     '............', '.ssssssssss.', '.sSSSSSSSSs.', '.sS.....SSs.'.slice(0, 12), '.sSsssssSSs.', '.sSSSSSSSSs.',
     '.sSsssssSSs.', '.sSSSSSSSSs.', '.sSsssSSSSs.', '.sSSSSSSSSs.', '.ssssssssss.', '............',
   ], UP),
+  camera: sprite([
+    '............', '............', '...ssss.....', '.ssssssssss.', '.sSSSSSSSSs.', '.sSS.ss.SSs.',
+    '.sS.sSSs.Ss.', '.sS.sSSs.Ss.', '.sSS.ss.SSs.', '.sSSSSSSSSs.', '.ssssssssss.', '............',
+  ], UP),
   gear: sprite([
     '.....ss.....', '..s..ss..s..', '..ssssssss..', '...ss..ss...', '.sss....sss.', 'sss......sss',
     'sss......sss', '.sss....sss.', '...ss..ss...', '..ssssssss..', '..s..ss..s..', '.....ss.....',
