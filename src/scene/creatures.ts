@@ -2,7 +2,7 @@ import { FrameCtx, BW, GL } from './core';
 import { SPECIES_BY_ID, SpeciesId } from '../data/species';
 import { clamp, hash, lerp, noise1 } from '../util';
 import { drawSprite, Sprite } from '../gfx/sprite';
-import { SPARROW, GECKO, SNAIL, FROG, OWL, FAIRY, MUSH } from '../gfx/sprites';
+import { SPARROW, GECKO, SNAIL, OWL, FAIRY, MUSH } from '../gfx/sprites';
 import { SILL_Y, PLANT } from './frame';
 import { TREE, sunShadow } from './garden';
 import { Tinter } from '../gfx/tint';
@@ -255,42 +255,6 @@ class Snail extends Creature {
     drawSprite(g, SNAIL, x - 12, y - 8, { flip: dir < 0, tint: f.ot });
     g.globalAlpha = 1;
     this.rects = [{ x: x - 12, y: y - 8, w: 24, h: 16 }];
-  }
-}
-
-/* ───────── 5. アマガエル ───────── */
-class Frog extends Creature {
-  id: SpeciesId = 'frog'; slot: Slot = 'outside';
-  croakT = -10; next = 4; blinkT = -10;
-  /** 飛び石 (手前から 2 つめ) の右はしにちょこんと座る */
-  static readonly X = 144; static readonly FOOT = 181;
-  protected tick(f: FrameCtx) {
-    if (f.t > this.next && this.presence > 0.9) {
-      if (Math.random() < 0.55) { this.croakT = f.t; hooks.onVoice('frog'); } else this.blinkT = f.t;
-      this.next = f.t + 3 + Math.random() * 6;
-    }
-  }
-  draw(f: FrameCtx) {
-    const { g, t } = f;
-    const e = easeOut(this.presence);
-    const croaking = t - this.croakT < 0.7 && Math.floor((t - this.croakT) * 8) % 2 === 0;
-    const breath = Math.floor(t * 0.9) % 3 === 0 && (t * 0.9) % 1 < 0.35;
-    const blinking = t - this.blinkT < 0.15;
-    const fr = blinking ? FROG[2] : croaking || breath ? FROG[1] : FROG[0];
-    let y = Frog.FOOT - 11 + (1 - e) * 8;
-    const pk = this.poked(f, 0.45);
-    const hop = pk >= 0 ? Math.sin(pk * Math.PI) * 6 : 0;
-    y -= hop;
-    const x = Frog.X, a = clamp(this.presence * 1.5, 0, 1);
-    // 接地の落ち影 (濡れた石の上。ジャンプ中は小さく薄く)
-    const k = 1 - hop / 8;
-    g.fillStyle = `rgba(24,36,48,${(0.5 * a * k).toFixed(3)})`; g.fillRect(x + 3, Frog.FOOT + 1, 16, 1);
-    g.fillStyle = `rgba(24,36,48,${(0.36 * a * k).toFixed(3)})`; g.fillRect(x + 4, Frog.FOOT + 2, 16, 1);
-    g.fillStyle = `rgba(24,36,48,${(0.2 * a * k).toFixed(3)})`; g.fillRect(x + 6, Frog.FOOT + 3, 12, 1);
-    g.globalAlpha = a;
-    drawSprite(g, fr, x, y, { tint: f.ot });
-    g.globalAlpha = 1;
-    this.rects = [{ x: x + 1, y: Math.round(y), w: 22, h: 13 }];
   }
 }
 
@@ -612,7 +576,7 @@ class AuroraJelly extends Creature {
 /* ───────── マネージャー ───────── */
 export class CreatureManager {
   private base: Creature[] = [
-    new FluffSpirit(), new AuroraJelly(), new Firefly(), new Frog(), new Mushroom(), new Clover(),
+    new FluffSpirit(), new AuroraJelly(), new Firefly(), new Mushroom(), new Clover(),
     new Gecko(), new Snail(), new FrostFairy(),
     new Sparrow(), new SleepyOwl(), new RainbowButterfly(),
   ];

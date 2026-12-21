@@ -1,7 +1,7 @@
 import { SpeciesId } from '../data/species';
 import { drawSprite, Sprite } from './sprite';
 import { S } from './hires';
-import { SPARROW, GECKO, SNAIL, FROG, OWL, FAIRY, MUSH } from './sprites';
+import { SPARROW, GECKO, SNAIL, OWL, FAIRY, MUSH } from './sprites';
 
 const L = 36;
 
@@ -19,7 +19,6 @@ function drawIcon(id: SpeciesId, g: CanvasRenderingContext2D) {
     case 'sparrow': put(g, SPARROW); break;
     case 'gecko': put(g, GECKO[0]); break;
     case 'snail': put(g, SNAIL); break;
-    case 'frog': put(g, FROG[0]); break;
     case 'sleepy_owl': put(g, OWL[0]); break;
     case 'frost_fairy': put(g, FAIRY[0]); break;
     case 'glowing_mushroom':

@@ -276,8 +276,6 @@ export class AmbientAudio {
     switch (id) {
       case 'sparrow':
         this.tone(3600, 5000, 0.07, 'sine', 0.08, t); this.tone(3300, 4400, 0.1, 'sine', 0.08, t + 0.13); break;
-      case 'frog':
-        for (let i = 0; i < 2; i++) { this.tone(300, 170, 0.14, 'square', 0.035, t + i * 0.17); this.tone(600, 340, 0.14, 'sine', 0.03, t + i * 0.17); } break;
       case 'sleepy_owl':
         this.tone(330, 300, 0.9, 'sine', 0.1, t, undefined, 0.15); this.tone(330, 290, 0.8, 'sine', 0.1, t + 1.0, undefined, 0.15); break;
       case 'gecko':

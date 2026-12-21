@@ -53,7 +53,7 @@ const hud = createHud(hudRoot, {
 const notebook = createNotebook(document.body, () => save, currentPref);
 
 function refreshBadge() {
-  hud.setBadge(Object.keys(save.discovered).length, SPECIES.length, localCounts(save).parts);
+  hud.setBadge(Object.keys(save.discovered).filter((k) => k in SPECIES_BY_ID).length, SPECIES.length, localCounts(save).parts);
 }
 refreshBadge();
 

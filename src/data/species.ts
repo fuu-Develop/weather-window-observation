@@ -2,7 +2,7 @@ import { World } from '../types';
 
 export type SpeciesId =
   | 'sparrow' | 'clover' | 'gecko' | 'snail'
-  | 'frog' | 'glowing_mushroom' | 'fluff_spirit' | 'frost_fairy' | 'firefly'
+  | 'glowing_mushroom' | 'fluff_spirit' | 'frost_fairy' | 'firefly'
   | 'sleepy_owl' | 'rainbow_butterfly' | 'aurora_jelly';
 
 export interface Species {
@@ -42,12 +42,6 @@ export const SPECIES: Species[] = [
     hint: '雨の日の昼〜夕方、ガラスをゆっくり這っていく。',
     desc: '雨粒の道をたどって、ガラスの上をのんびり散歩。通ったあとにきらりと跡が残る。',
     cond: (w) => wet(w) && (w.band === 'day' || w.band === 'evening'),
-  },
-  {
-    id: 'frog', name: 'アマガエル', where: '窓辺の葉', tier: '条件付き',
-    hint: '雨か霧の日なら、時間を問わず窓辺の葉の上に。',
-    desc: 'しっとりした空気が大好き。のどをふくらませて、小さく鳴く準備をしている。',
-    cond: (w) => wet(w) || w.kind === 'fog',
   },
   {
     id: 'glowing_mushroom', name: '光るキノコ', where: '庭の根元', tier: '条件付き',
