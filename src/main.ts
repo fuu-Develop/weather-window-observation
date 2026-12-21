@@ -87,6 +87,7 @@ async function loadWeather(manual = false) {
     weatherBusy = false;
     hud.setBusy('refresh', false);
     world = calcWorld();
+    updateForecast();
   }
 }
 
@@ -133,6 +134,9 @@ function placeText() {
   const base = place.prefName ? `${place.prefName} ${place.city}`.trim() : [place.city, place.country].filter(Boolean).join(', ');
   return (base || '現在地') + (place.source === 'cache' ? ' (前回の現在地)' : '');
 }
+function updateForecast() {
+  hud.setForecast({ tmax: live.tmax, tmin: live.tmin, pop: live.pop, sunrise: live.sunrise, sunset: live.sunset, ready: live.fetchedAt > 0 });
+}
 function updateSettingsInfo() {
   const t = live.fetchedAt ? new Date(live.fetchedAt) : null;
   hud.setSettings({
@@ -161,6 +165,9 @@ function resize() {
   const s = Math.min(sw / BWp, sh / BHp) * 0.94;
   canvas.width = Math.round(BWp * s); canvas.height = Math.round(BHp * s);
   canvas.style.width = `${canvas.width / dpr}px`; canvas.style.height = `${canvas.height / dpr}px`;
+  // 窓の下の余白に置くミニ予報カードの位置 (縦画面のスマホ用)
+  const cvBottom = (window.innerHeight + canvas.height / dpr) / 2;
+  document.documentElement.style.setProperty('--cv-bottom', `${cvBottom}px`);
 }
 window.addEventListener('resize', resize);
 resize();

@@ -208,3 +208,25 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .pline { margin: 8px 0 0; font-size: 11px; color: rgba(74, 54, 38, 0.75); }
 @media (max-width: 900px) { .nb-region + .nb-pref, .nb-pref { width: 100%; margin-right: 0; } }
 @media (max-width: 720px) { .nb-slots { grid-template-columns: 1fr; } .nb-slot { flex-direction: row; } .nb-sico { flex: none; width: 90px; } }
+
+/* ── ミニ天気予報カード (スマホ縦画面の窓の下の余白。PC では出さない) ── */
+.fc-card { display: none; }
+@media (max-width: 720px) and (orientation: portrait) {
+  .fc-card {
+    display: flex; gap: 0; position: absolute; left: 50%; transform: translateX(-50%);
+    top: calc(var(--cv-bottom, 60%) + 18px); width: min(92vw, 380px);
+    padding: 9px 4px; border-radius: 6px;
+    background: linear-gradient(180deg, rgba(52, 36, 26, 0.72), rgba(34, 22, 15, 0.72));
+    border: 1px solid var(--panel-line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 230, 190, 0.08);
+    color: var(--ink); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); pointer-events: none; opacity: 0.94;
+  }
+  .fc-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0 4px; }
+  .fc-col + .fc-col { border-left: 1px dashed rgba(246, 226, 186, 0.22); }
+  .fc-k { font-size: 10px; color: var(--ink-dim); letter-spacing: 0.04em; }
+  .fc-v { font-size: 16px; white-space: nowrap; }
+  .fc-v b { font-weight: normal; }
+  .fc-v i { font-style: normal; margin: 0 3px; color: var(--ink-dim); font-size: 13px; }
+  .fc-v small { font-size: 10px; margin-left: 2px; color: var(--ink-dim); }
+  .fc-max { color: #ffb08a; } .fc-min { color: #9fd0ff; }
+  .toast { bottom: 8%; } .hint { bottom: 6%; }
+}

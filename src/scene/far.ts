@@ -16,16 +16,17 @@ interface CloudDef {
 
 function makeCloud(seed: number, big: number): Omit<CloudDef, 'x' | 'y' | 'sp'> {
   const rnd = mulberry32(seed);
-  const w = Math.round((44 + rnd() * 40) * big);
-  const h = Math.round((15 + rnd() * 8) * big);
+  // 横長で薄い雲: 幅は高さの 6〜10 倍。低い膨らみを複数重ねて、ちぎれた層雲にする
+  const w = Math.round((80 + rnd() * 70) * big);
+  const h = Math.round((7 + rnd() * 4) * big);
   const circles: { cx: number; cy: number; rx: number; ry: number }[] = [
-    { cx: w / 2, cy: h - 5 * big, rx: w / 2 - 1, ry: 5.5 * big },
+    { cx: w * 0.5, cy: h - 2.2 * big, rx: w / 2 - 1, ry: 2.4 * big },
   ];
-  const n = 3 + Math.floor(rnd() * 3);
+  const n = 5 + Math.floor(rnd() * 4);
   for (let i = 0; i < n; i++) {
-    const r = (5 + rnd() * 6) * big;
-    const cx = w * (0.2 + 0.6 * ((i + rnd() * 0.6) / n));
-    circles.push({ cx, cy: h - 5 * big - r * 0.55, rx: r, ry: r });
+    const rx = (7 + rnd() * 12) * big, ry = (1.6 + rnd() * 2.2) * big;
+    const cx = w * (0.1 + 0.8 * ((i + rnd() * 0.7) / n));
+    circles.push({ cx, cy: h - 2.2 * big - ry * 0.6 - rnd() * 1.4 * big, rx, ry });
   }
   const rows: [number, number][][] = [];
   // 半ドット単位で形をとる (輪郭のカクつきを半分に)
@@ -49,12 +50,12 @@ function makeCloud(seed: number, big: number): Omit<CloudDef, 'x' | 'y' | 'sp'> 
 }
 
 const CLOUDS: CloudDef[] = Array.from({ length: 11 }, (_, i) => {
-  const big = i % 4 === 0 ? 1.45 : i % 3 === 0 ? 1.15 : 0.9;
+  const big = i % 4 === 0 ? 1.25 : i % 3 === 0 ? 1.05 : 0.85;
   const m = makeCloud(101 + i * 17, big);
   return {
     ...m,
     x: hash(i * 3.3) * (BW + 80) - 40,
-    y: 16 + hash(i * 1.7 + 9) * 76,
+    y: 18 + hash(i * 1.7 + 9) * 90,
     sp: 0.6 + hash(i * 5.1) * 0.8,
   };
 });
@@ -70,7 +71,9 @@ function cloudCols(f: FrameCtx): string[] {
     m = m.map((v) => v * (1 - dk * 0.75)) as RGB;
     m = mixRGB(m, mixRGB(m, sky.hor, 0.5), (1 - smooth(0.0, 0.35, Math.abs(sky.elev))) * 0.5);
     m = mul(m, sky.amb);
-    return rgbStr(m.map((v) => v * Math.max(dayLum, 0.5)) as RGB);
+    m = m.map((v) => v * Math.max(dayLum, 0.5)) as RGB;
+    // 夜は空の色(中間色)に寄せて、塊としてではなく空に溶ける薄い雲にする
+    return rgbStr(mixRGB(m, sky.mid, clamp(sky.night * 0.78, 0, 0.78)));
   });
 }
 
@@ -85,7 +88,7 @@ export function drawOvercast(f: FrameCtx) {
   const layers: [number, number, number, number][] = [[30, 14, 46, 1], [52, 16, 38, 2], [72, 14, 30, 3]];
   layers.forEach(([base, amp, wl, ci], L) => {
     g.fillStyle = cols[ci];
-    g.globalAlpha = a * (L === 0 ? 0.96 : 0.9);
+    g.globalAlpha = a * (L === 0 ? 0.96 : 0.9) * (1 - f.sky.night * 0.25);
     const sc = overScroll * (0.6 + L * 0.35);
     for (let x = GL.x0; x < GL.x1; x += 0.5) {
       const n = noise1((x - sc) / wl + L * 13, L + 1) * amp + noise1((x - sc * 1.3) / 15 + L * 5, 9) * amp * 0.45;
@@ -104,7 +107,7 @@ export function drawOvercast(f: FrameCtx) {
 }
 
 export function drawClouds(f: FrameCtx) {
-  const { g, vis, dt } = f;
+  const { g, vis, dt, sky } = f;
   const wind = vis.wind;
   const base = 1.0 + wind * 2.1;
   const cols = cloudCols(f);
@@ -115,8 +118,10 @@ export function drawClouds(f: FrameCtx) {
     if (c.x > BW + 6) c.x = -c.w - 6;
     const a = clamp(vis.cloud * (n + 0.5) - i, 0, 1);
     if (a < 0.02) continue;
-    g.globalAlpha = a * (1 - vis.fog * 0.3);
-    const x0 = Math.round(c.x), y0 = Math.round(c.y);
+    // 夜は不透明度を大きく下げる。雲量が多い(曇り)ときは少しだけ見えるようにする
+    const nightA = 1 - sky.night * (0.62 - vis.gray * 0.25);
+    g.globalAlpha = a * (1 - vis.fog * 0.3) * nightA * 0.82;
+    const x0 = Math.round(c.x * 2) / 2, y0 = Math.round(c.y * 2) / 2;
     // 上面の明部 → 下面の影へ、4階調を細いバンドで重ねる (輪郭は半ドット単位)
     for (let r = 0; r < c.h * 2; r++) {
       const fr = r / (c.h * 2);
@@ -171,25 +176,24 @@ export function drawFar(f: FrameCtx) {
       const h0 = r2(mtFar(x * 0.7 + 90) * 1.35 + 8);
       c.fillStyle = rgbStr(veryFarCol, 0.8);
       c.fillRect(x, HORIZON - h0 - 6, 0.5, h0 + 8);
-      c.fillStyle = rgbStr(veryFarCol, 0.3);
-      c.fillRect(x, HORIZON - h0 - 6.5, 0.5, 0.5);
     }
     for (let x = 0; x < BW; x += 0.5) {
       const h1 = r2(mtFar(x));
       c.fillStyle = rgbStr(farCol);
       c.fillRect(x, HORIZON - h1 - 6, 0.5, h1 + 8);
-      c.fillStyle = rgbStr(farLight);
+      // 稜線の明るい縁は夜には消す (空と同化して細い線だけが浮くのを防ぐ)
+      c.fillStyle = rgbStr(farLight, 1 - sky.night * 0.95);
       c.fillRect(x, HORIZON - h1 - 6, 0.5, 0.5);
-      c.fillStyle = rgbStr(farCol, 0.4);
+      c.fillStyle = rgbStr(farCol, 0.4 * (1 - sky.night));
       c.fillRect(x, HORIZON - h1 - 6.5, 0.5, 0.5);
     }
     for (let x = 0; x < BW; x += 0.5) {
       const h2 = r2(mtNear(x));
       c.fillStyle = rgbStr(nearCol);
       c.fillRect(x, HORIZON - h2 - 1, 0.5, h2 + 4);
-      c.fillStyle = rgbStr(nearLight);
+      c.fillStyle = rgbStr(nearLight, 1 - sky.night * 0.95);
       c.fillRect(x, HORIZON - h2 - 1, 0.5, 0.5);
-      c.fillStyle = rgbStr(nearCol, 0.4);
+      c.fillStyle = rgbStr(nearCol, 0.4 * (1 - sky.night));
       c.fillRect(x, HORIZON - h2 - 1.5, 0.5, 0.5);
     }
     // 街

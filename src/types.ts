@@ -21,6 +21,10 @@ export interface LiveWeather {
   sunrise: number;   // 現地の 0:00 からの分
   sunset: number;
   utcOffset: number; // 秒
+  /** 今日の最高/最低気温 (℃)・降水確率の最大値 (%)。取得できなければ NaN */
+  tmax: number;
+  tmin: number;
+  pop: number;
   fetchedAt: number;
   offline: boolean;  // 取得できずに既定値で動いている
 }

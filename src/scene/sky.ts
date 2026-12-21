@@ -139,26 +139,47 @@ function disc(f: FrameCtx, cx: number, cy: number, r: number) {
   g.beginPath(); g.arc(cx + 0.5, cy + 0.5, r + 0.25, 0, Math.PI * 2); g.fill();
 }
 
+/**
+ * 月 (月齢はAPIなしで計算: 基準新月 2000-01-06 18:14 UTC からの経過日数 ÷ 29.530588)。
+ * phase: 0=新月 / 0.25=上弦(右半分) / 0.5=満月 / 0.75=下弦(左半分)。
+ * 欠け際 (ターミネーター) は楕円で描くので、三日月・半月・十三夜の膨らみまで連続して変わる。
+ */
 function drawMoon(f: FrameCtx, cx: number, cy: number, a: number, phase: number) {
   const g = f.g;
-  const r = 8;
-  // 淡いグロー
-  softGlow(g, cx + 0.5, cy + 0.5, 30, '190,212,255', a * 0.22);
-  g.globalAlpha = a;
-  g.fillStyle = '#2c3a63';
-  disc(f, cx, cy, r);
-  const k = Math.cos(phase * Math.PI * 2);
-  g.fillStyle = '#f4efd2';
-  for (let y = -r; y < r; y += 0.5) {
-    const hw = Math.sqrt(r * r - (y + 0.25) * (y + 0.25) + 0.5);
-    let x0: number, x1: number;
-    if (phase < 0.5) { x0 = k * hw; x1 = hw; } else { x0 = -hw; x1 = -k * hw; }
-    const a0 = Math.round(x0 * 2) / 2, a1 = Math.round(x1 * 2) / 2;
-    if (a1 > a0) g.fillRect(cx + a0, cy + y, a1 - a0, 0.5);
+  const R = 8;
+  const waxing = phase < 0.5;
+  const p = waxing ? phase : 1 - phase;         // 0..0.5 (欠け方は左右対称)
+  const k = Math.cos(p * Math.PI * 2);           // +1 新月 … 0 半月 … -1 満月
+  const lit = (1 - k) / 2;                      // 照らされた割合 0..1
+  // 淡いグロー (満ちているほど明るい)
+  softGlow(g, cx, cy, 30, '190,212,255', a * (0.04 + 0.2 * lit));
+  g.save();
+  g.translate(cx + 0.5, cy + 0.5);
+  // 地球照 (影の側のうっすらした円)
+  g.globalAlpha = a * (0.55 + 0.2 * (1 - lit));
+  g.fillStyle = '#2a3760';
+  g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.fill();
+  if (lit > 0.012) {
+    if (!waxing) g.scale(-1, 1);                 // 下弦側は左右を反転 (左が明るい)
+    const path = () => {
+      g.beginPath();
+      g.arc(0, 0, R, -Math.PI / 2, Math.PI / 2, false);                       // 右の外縁
+      g.ellipse(0, 0, Math.max(0.001, Math.abs(k) * R), R, 0, Math.PI / 2, -Math.PI / 2, k > 0);  // 欠け際
+      g.closePath();
+    };
+    g.globalAlpha = a;
+    path();
+    const gr = g.createRadialGradient(-2, -2, 1, 0, 0, R + 1);
+    gr.addColorStop(0, '#fbf6dc'); gr.addColorStop(1, '#e9e2bd');
+    g.fillStyle = gr; g.fill();
+    // クレーター (明るい部分にだけ)
+    g.save(); path(); g.clip();
+    g.fillStyle = 'rgba(150,140,110,0.42)';
+    for (const [x, y, r] of [[-2.2, -3, 1.3], [2.4, 1.2, 1.5], [-3.2, 3.2, 0.9], [0.8, -4.6, 0.8], [3.8, -2.2, 0.7]] as [number, number, number][]) {
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
   }
-  // クレーター
-  g.fillStyle = 'rgba(160,150,120,0.5)';
-  g.fillRect(cx - 2, cy - 3, 1.5, 1.5); g.fillRect(cx + 2, cy + 1, 1.5, 1.5); g.fillRect(cx - 3, cy + 3, 1, 1);
-  g.fillRect(cx + 0.5, cy - 4, 1, 1);
+  g.restore();
   g.globalAlpha = 1;
 }

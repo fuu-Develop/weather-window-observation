@@ -165,8 +165,19 @@ function bakeFront(f: FrameCtx) {
 
 /** クレセント錠: 台座・ビス・三日月のフック・球のつまみ。金属は控えめなグラデーションで、1ドット線のギザつきなし */
 function drawCrescent(g: CanvasRenderingContext2D, T: { c(h: string): string }, night: number) {
-  const M = (c: string) => T.c(shade(c, -(0.12 + night * 0.36)));
+  // 控えめなブロンズ寄りの真鍮グレー。ハイライトは弱め
+  const BR: Record<string, string> = {
+    '#cdb560': '#a39878', '#b09a48': '#8b7f5e', '#7e6a2c': '#5f553c', '#4f4018': '#3c3524',
+    '#e8d890': '#bdb18a', '#5c4a1c': '#463e2a', '#2e260c': '#26210f', '#d0b862': '#a49a74',
+    '#a88f3e': '#857a58', '#6c5a22': '#52492f', '#c9b26a': '#9c9170', '#efe2a0': '#c4b88f', '#b39a48': '#8d8161', '#5e4d1c': '#453d29',
+  };
+  const M = (c: string) => T.c(shade(BR[c] ?? c, -(0.1 + night * 0.38)));
   const x0 = MX0;
+  // 以前の半分以下の大きさにして方立(柱)の上に収める (全体の中心 → 方立の中心)
+  g.save();
+  g.translate((MX0 + MX1) / 2, 131);
+  g.scale(0.5, 0.5);
+  g.translate(-(x0 - 2.5), -131);
   // 木の面に落ちる影
   g.fillStyle = 'rgba(30,18,8,0.30)';
   rrect(g, x0 - 0.5, 124.5, 11.5, 15, 1.6); g.fill();
@@ -185,7 +196,10 @@ function drawCrescent(g: CanvasRenderingContext2D, T: { c(h: string): string }, 
     g.fillStyle = M('#2e260c'); g.fillRect(sx - 1, sy - 0.2, 2, 0.4); g.fillRect(sx - 0.2, sy - 1, 0.4, 2);
   }
   // 三日月のフック (外側の楕円 − 内側の楕円) を別キャンバスで抜いてから貼る
-  const { cv: lc, g: lg } = hiCanvas(30, 30);
+  // 縮小して貼るので、作業キャンバスは 2 倍の密度で作る
+  const LS = S * 2;
+  const lc = document.createElement('canvas'); lc.width = 30 * LS; lc.height = 30 * LS;
+  const lg = lc.getContext('2d')!; lg.scale(LS, LS);
   const ox = x0 - 14, oy = 116;                     // lc の原点 (論理座標)
   const ex = (cx: number, cy: number, rx: number, ry: number) => { lg.beginPath(); lg.ellipse(cx - ox, cy - oy, rx, ry, 0, 0, Math.PI * 2); };
   const mg = lg.createLinearGradient(0, 120 - oy, 0, 142 - oy);
@@ -202,7 +216,9 @@ function drawCrescent(g: CanvasRenderingContext2D, T: { c(h: string): string }, 
   lg.strokeStyle = 'rgba(50,36,8,0.4)';
   lg.beginPath(); lg.ellipse(x0 + 4 - ox, 129 - oy, 9.9, 8.3, 0, Math.PI * 0.5, Math.PI * 1.5); lg.stroke();
   lg.globalCompositeOperation = 'source-over';
+  g.imageSmoothingEnabled = true;
   g.drawImage(lc, ox, oy, 30, 30);
+  g.imageSmoothingEnabled = false;
   // 軸とつまみ (球)
   g.fillStyle = M('#c9b26a'); rrect(g, x0 + 2.6, 127.6, 5.6, 3.4, 1); g.fill();
   g.fillStyle = 'rgba(255,244,190,0.3)'; g.fillRect(x0 + 3, 127.9, 5, 0.5);
@@ -212,6 +228,7 @@ function drawCrescent(g: CanvasRenderingContext2D, T: { c(h: string): string }, 
   g.fillStyle = kg; g.beginPath(); g.arc(kx, ky, 2.7, 0, Math.PI * 2); g.fill();
   g.fillStyle = 'rgba(255,255,255,0.4)'; g.fillRect(kx - 1.4, ky - 1.5, 0.9, 0.5);
   g.fillStyle = `rgba(150,195,255,${(0.35 - night * 0.1).toFixed(2)})`; g.fillRect(kx + 0.5, ky + 0.8, 0.5, 0.5);
+  g.restore();
 }
 
 function ellipse(g: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number) {

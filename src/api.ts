@@ -23,13 +23,15 @@ const hhmm = (iso: string) => {
   return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : NaN;
 };
 
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+
 /** Open-Meteo (キー不要) から現在の気象と日の出・日の入りを取得 */
 export async function fetchWeather(lat: number, lon: number): Promise<LiveWeather> {
   const url =
     'https://api.open-meteo.com/v1/forecast' +
     `?latitude=${lat}&longitude=${lon}` +
     '&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code' +
-    '&daily=sunrise,sunset&timezone=auto&wind_speed_unit=ms&forecast_days=1';
+    '&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&wind_speed_unit=ms&forecast_days=1';
   const j = await fetchJson(url);
   const c = j.current;
   if (!c) throw new Error('no current data');
@@ -43,6 +45,9 @@ export async function fetchWeather(lat: number, lon: number): Promise<LiveWeathe
     sunrise: Number.isFinite(sunrise) ? sunrise : 6 * 60,
     sunset: Number.isFinite(sunset) ? sunset : 18 * 60,
     utcOffset: j.utc_offset_seconds ?? 0,
+    tmax: num(j.daily?.temperature_2m_max?.[0]),
+    tmin: num(j.daily?.temperature_2m_min?.[0]),
+    pop: num(j.daily?.precipitation_probability_max?.[0]),
     fetchedAt: Date.now(), offline: false,
   };
 }

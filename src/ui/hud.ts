@@ -56,6 +56,11 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
         <p class="s-note">天気は Open-Meteo、地名は BigDataCloud から取得しています。位置情報はこの端末の外へ保存されません。</p>
       </div>
     </div>
+    <div class="fc-card" aria-label="今日の天気予報">
+      <div class="fc-col"><span class="fc-k">最高 / 最低</span><span class="fc-v"><b class="fc-max">--</b><i>/</i><b class="fc-min">--</b><small>℃</small></span></div>
+      <div class="fc-col"><span class="fc-k">降水確率</span><span class="fc-v"><b class="fc-pop">--</b><small>%</small></span></div>
+      <div class="fc-col"><span class="fc-k">日の出 / 日の入</span><span class="fc-v"><b class="fc-sr">--:--</b><i>/</i><b class="fc-ss">--:--</b></span></div>
+    </div>
     <div class="hint" hidden></div>
     <div class="toast" hidden></div>`;
   const $ = <T extends HTMLElement>(s: string) => root.querySelector(s) as T;
@@ -96,6 +101,14 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
       lb.disabled = info.locating;
       lb.textContent = info.locating ? '位置情報を取得しています…' : '📍 位置情報を許可して現在の空を見る';
       if (lastIcon !== w.kind) { lastIcon = w.kind; $('.h-wicon').replaceChildren(icon(ICON[w.kind])); }
+    },
+    /** スマホ縦画面の窓の下に出すミニ天気予報 (PC では CSS で非表示) */
+    setForecast(f: { tmax: number; tmin: number; pop: number; sunrise: number; sunset: number; ready: boolean }) {
+      const t = (v: number) => (Number.isFinite(v) ? String(Math.round(v)) : '--');
+      $('.fc-max').textContent = t(f.tmax); $('.fc-min').textContent = t(f.tmin);
+      $('.fc-pop').textContent = t(f.pop);
+      $('.fc-sr').textContent = f.ready ? fmtMinutes(f.sunrise) : '--:--';
+      $('.fc-ss').textContent = f.ready ? fmtMinutes(f.sunset) : '--:--';
     },
     setSound(on: boolean, volume: number) {
       soundOn = on; setSoundIcon(); vol.value = String(Math.round(volume * 100));
