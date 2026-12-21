@@ -263,7 +263,7 @@ class Frog extends Creature {
   id: SpeciesId = 'frog'; slot: Slot = 'outside';
   croakT = -10; next = 4; blinkT = -10;
   /** 飛び石 (手前から 2 つめ) の右はしにちょこんと座る */
-  static readonly X = 143; static readonly FOOT = 181;
+  static readonly X = 144; static readonly FOOT = 181;
   protected tick(f: FrameCtx) {
     if (f.t > this.next && this.presence > 0.9) {
       if (Math.random() < 0.55) { this.croakT = f.t; hooks.onVoice('frog'); } else this.blinkT = f.t;
@@ -277,20 +277,20 @@ class Frog extends Creature {
     const breath = Math.floor(t * 0.9) % 3 === 0 && (t * 0.9) % 1 < 0.35;
     const blinking = t - this.blinkT < 0.15;
     const fr = blinking ? FROG[2] : croaking || breath ? FROG[1] : FROG[0];
-    let y = Frog.FOOT - 14 + (1 - e) * 8;
+    let y = Frog.FOOT - 11 + (1 - e) * 8;
     const pk = this.poked(f, 0.45);
     const hop = pk >= 0 ? Math.sin(pk * Math.PI) * 6 : 0;
     y -= hop;
     const x = Frog.X, a = clamp(this.presence * 1.5, 0, 1);
     // 接地の落ち影 (濡れた石の上。ジャンプ中は小さく薄く)
     const k = 1 - hop / 8;
-    g.fillStyle = `rgba(24,36,48,${(0.5 * a * k).toFixed(3)})`; g.fillRect(x + 4, Frog.FOOT + 1, 17, 1);
-    g.fillStyle = `rgba(24,36,48,${(0.36 * a * k).toFixed(3)})`; g.fillRect(x + 5, Frog.FOOT + 2, 17, 1);
-    g.fillStyle = `rgba(24,36,48,${(0.2 * a * k).toFixed(3)})`; g.fillRect(x + 8, Frog.FOOT + 3, 14, 1);
+    g.fillStyle = `rgba(24,36,48,${(0.5 * a * k).toFixed(3)})`; g.fillRect(x + 3, Frog.FOOT + 1, 16, 1);
+    g.fillStyle = `rgba(24,36,48,${(0.36 * a * k).toFixed(3)})`; g.fillRect(x + 4, Frog.FOOT + 2, 16, 1);
+    g.fillStyle = `rgba(24,36,48,${(0.2 * a * k).toFixed(3)})`; g.fillRect(x + 6, Frog.FOOT + 3, 12, 1);
     g.globalAlpha = a;
     drawSprite(g, fr, x, y, { tint: f.ot });
     g.globalAlpha = 1;
-    this.rects = [{ x: x + 1, y: Math.round(y), w: 23, h: 16 }];
+    this.rects = [{ x: x + 1, y: Math.round(y), w: 22, h: 13 }];
   }
 }
 
