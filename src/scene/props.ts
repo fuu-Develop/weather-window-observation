@@ -10,7 +10,7 @@
  *   光   : 足もとにくっきりした濃い茶色の落ち影。夜は窓がわ(上)のふちに月明かりの青白い縁光を 1 ドットずつ
  */
 import { FrameCtx, BW } from './core';
-import { clamp, hash } from '../util';
+import { clamp, hash, hash2 } from '../util';
 import { hiCanvas, blit, scale2x } from '../gfx/hires';
 import { outlinePass } from '../gfx/dot';
 import { seasonOf } from '../world';
@@ -262,36 +262,49 @@ function sprCandle(c: Col, rim: number) {
   return { cv: s.finish(rim), w: 14, h: 24, base: B, wickX: cx - 1, wickY: B - 17 };
 }
 
-/** 中央: レトロな置き時計 (本体。針は動的) */
+/** 中央: アンティーク調の置き時計 (ウォールナットのアーチ形ケース + 真鍮のふち + 生成りの文字盤。針は動的) */
 function sprClock(c: Col, rim: number) {
   const s = new Spr(25, 26, c);
-  const cx = 12.5, cy = 14.5;
-  // ふたつのベルとハンマー
-  for (const bxc of [6.5, 18.5]) {
-    s.disc(bxc, 5.5, 3.3, 3.2, (dx, dy) => {
-      if (dy > 0.55) return null;
-      const I = -(dx * 0.6 + dy * 0.7);
-      return I > 0.5 ? '#ffe08a' : I > -0.1 ? '#e0b040' : '#9a6e1c';
-    });
+  const acx = 12.5, acy = 10.5, R = 10.4;
+  // ケース: アーチ形の濃い木 (左上から光)。縦の木目つき
+  const inCase = (x: number, y: number) => {
+    if (y > 22 || y < 0) return false;
+    if (y >= acy) return x >= 2 && x <= 22;
+    const dx = x + 0.5 - acx, dy = y + 0.5 - acy;
+    return dx * dx + dy * dy <= R * R;
+  };
+  for (let y = 0; y <= 22; y++) {
+    for (let x = 0; x <= 24; x++) {
+      if (!inCase(x, y)) continue;
+      const u = (x - 2) / 20;                      // 0=左 → 1=右
+      let col = u < 0.14 ? '#a9764a' : u < 0.45 ? '#82552f' : u < 0.8 ? '#65401f' : '#46291a';
+      if (!inCase(x, y - 1)) col = u < 0.6 ? '#b98556' : '#8a5a34';     // 上の縁のつや
+      if (hash2(x, y >> 2, 91) > 0.82 && y > 3) col = u < 0.45 ? '#6d4524' : '#3a2214';   // 縦の木目
+      s.p(col, x, y);
+    }
   }
-  s.p('#7a7a7a', 12, 6, 1, 3); s.p('#bdbdbd', 11, 5, 3, 1);
-  // あし
-  s.line('#8f321e', 5, 22, 3, 25); s.line('#c94a2c', 6, 22, 4, 25);
-  s.line('#8f321e', 19, 22, 21, 25); s.line('#c94a2c', 18, 22, 20, 25);
-  // 本体のリング (左上から光)
-  s.disc(cx, cy, 9.6, 9.6, (dx, dy) => {
-    const I = -(dx * 0.55 + dy * 0.8);
-    return I > 0.55 ? '#f4906a' : I > 0.05 ? '#e8663f' : I > -0.5 ? '#c94a2c' : '#8f321e';
+  // 台座 (真鍮) と小さな足
+  s.p('#e2c474', 3, 23, 19, 1); s.p('#b8913f', 3, 24, 19, 1); 
+  s.p('#8a6a2a', 5, 25, 2, 1); s.p('#8a6a2a', 18, 25, 2, 1);
+  // 真鍮のふち (ベゼル)
+  s.disc(12.5, 14.5, 8.6, 8.6, (dx, dy) => {
+    const I = -(dx * 0.6 + dy * 0.75);
+    return I > 0.55 ? '#f6e196' : I > 0.05 ? '#dcb765' : I > -0.5 ? '#b08a3c' : '#7a5a22';
   });
-  // 文字盤
-  s.disc(cx, cy, 7.5, 7.5, (dx, dy) => (dx * 0.5 + dy * 0.85 > 0.62 ? '#e4d4ae' : '#f7edd3'));
+  // 文字盤 (生成り)
+  s.disc(12.5, 14.5, 7, 7, (dx, dy) => (dx * 0.5 + dy * 0.85 > 0.66 ? '#e2d5b0' : '#f4ecd2'));
+  // 目盛り: 12 / 3 / 6 / 9 は 2 ドット、ほかは 1 ドット
   for (let h = 0; h < 12; h++) {
     const a = (h / 12) * Math.PI * 2;
-    const x = Math.round(12 + Math.sin(a) * 6), y = Math.round(14 - Math.cos(a) * 6);
-    if (h % 3 === 0) { s.p('#4b352a', x, y); s.p('#4b352a', h % 6 === 0 ? x : x + (h === 3 ? -1 : 1), h % 6 === 0 ? y + (h === 0 ? 1 : -1) : y); }
-    else s.p('#8a7458', x, y);
+    const x = Math.round(12 + Math.sin(a) * 5.6), y = Math.round(14 - Math.cos(a) * 5.6);
+    if (h % 3 === 0) {
+      s.p('#3a2e28', x, y);
+      if (h % 6 === 0) s.p('#3a2e28', x, y + (h === 0 ? 1 : -1)); else s.p('#3a2e28', x + (h === 3 ? -1 : 1), y);
+    } else s.p('#7a6a54', x, y);
   }
-  return { cv: s.finish(rim), w: 25, h: 26, cx: 12, cy: 14, base: 25 };
+  // ケース上部の真鍮のかざり
+  s.p('#e2c474', 12, 2, 2, 1); s.p('#b8913f', 12, 3, 2, 1);
+  return { cv: s.finish(rim), w: 25, h: 26, cx: 12, cy: 14, base: 24 };
 }
 
 /** 右: マグカップ (湯気は動的) */
@@ -440,10 +453,10 @@ function drawClockHands(f: FrameCtx) {
       if (thick && i > 0) { const steep = Math.abs(Math.sin(a)) < 0.7; g.fillRect(x + (steep ? 1 : 0), y + (steep ? 0 : 1), 1, 1); }
     }
   };
-  hand(hourA, 4, '#3d2a22', true);
-  hand(minA, 6, '#3d2a22');
-  hand(secA, 6, '#d83a2a', false, 1);
-  g.fillStyle = T.c('#ffd98a'); g.fillRect(hx, hy, 1, 1);
+  hand(hourA, 4, '#3a2e28', true);
+  hand(minA, 6, '#3a2e28');
+  hand(secA, 6, '#a8642c', false, 1);
+  g.fillStyle = T.c('#e2c474'); g.fillRect(hx, hy, 1, 1);
 }
 
 function drawSteam(f: FrameCtx) {
