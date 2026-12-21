@@ -230,3 +230,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .fc-max { color: #ffb08a; } .fc-min { color: #9fd0ff; }
   .toast { bottom: 8%; } .hint { bottom: 6%; }
 }
+
+.s-brand { margin: 0 0 10px; font-size: 13px; color: var(--accent); letter-spacing: 0.06em; }
+.s-brand small { display: block; margin-top: 2px; font-size: 10px; color: var(--ink-dim); letter-spacing: 0.04em; }

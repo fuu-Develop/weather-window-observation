@@ -44,6 +44,7 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
       <button class="ibtn gear-btn" aria-label="設定" title="設定"></button>
       <div class="pop settings" hidden>
         <h4>設定</h4>
+        <p class="s-brand">ここだけの窓<small>— いまいる街の、天気と空の窓 —</small></p>
         <div class="s-row"><span class="s-k">現在地</span><span class="s-v s-place">-</span></div>
         <div class="s-row"><span class="s-k">座標</span><span class="s-v s-coord">-</span></div>
         <div class="s-row"><span class="s-k">天気データ</span><span class="s-v s-wx">-</span></div>

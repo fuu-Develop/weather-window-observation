@@ -28,6 +28,7 @@ export interface SaveData {
   lastGeo?: { lat: number; lon: number };
 }
 
+// 保存キーは旧名称のまま (変更すると既存ユーザーの図鑑が消えるため)
 const KEY = 'madobe-save-v1';
 
 export function loadSave(): SaveData {
