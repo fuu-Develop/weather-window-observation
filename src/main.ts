@@ -1,6 +1,6 @@
 import '@fontsource/dotgothic16';
 import './style.css';
-import { BW, BH } from './scene/core';
+import { BW, BH, S } from './scene/core';
 import { Scene } from './scene/scene';
 import { hooks as creatureHooks, Creature } from './scene/creatures';
 import { hooks as weatherHooks } from './scene/weatherfx';
@@ -155,9 +155,11 @@ window.addEventListener('online', () => void loadWeather());
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   const sw = window.innerWidth * dpr, sh = window.innerHeight * dpr;
-  let s = Math.floor(Math.min(sw / BW, sh / BH));
-  if (s < 1) s = Math.min(sw / BW, sh / BH);
-  canvas.width = Math.round(BW * s); canvas.height = Math.round(BH * s);
+  // 内部は S 倍密度。表示は内部ピクセルの整数倍 (縮小時のみ滑らかに縮める)
+  const BWp = BW * S, BHp = BH * S;
+  // PC では窓いっぱいまで拡大 (整数倍でないときはなめらかに補間してドットの太さムラを防ぐ)
+  const s = Math.min(sw / BWp, sh / BHp) * 0.94;
+  canvas.width = Math.round(BWp * s); canvas.height = Math.round(BHp * s);
   canvas.style.width = `${canvas.width / dpr}px`; canvas.style.height = `${canvas.height / dpr}px`;
 }
 window.addEventListener('resize', resize);
@@ -242,7 +244,8 @@ function loop(now: number) {
   world = calcWorld();
   const f = scene.frame(world, dt, new Date(), currentPref());
   scene.render(f);
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = canvas.width !== scene.buf.width * Math.round(canvas.width / scene.buf.width);
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(scene.buf, 0, 0, canvas.width, canvas.height);
 
   hudT += dt; audT += dt;

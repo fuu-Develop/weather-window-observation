@@ -20,15 +20,55 @@ export interface DrawOpts {
   alpha?: number;
   /** 全ピクセルをこの色で塗る (シルエット/ハイライト用) */
   mono?: string;
+  /** true なら 1ドット単位で描く (図鑑アイコンなど DOM 用) */
+  flat?: boolean;
+}
+
+/**
+ * Scale2x (EPX) を文字グリッドに適用して 2 倍密度の行にする。
+ * 輪郭の斜めの階段・角張りが 1/2 ドット単位でなめらかになる (色は増えない)。
+ */
+const hiCache = new WeakMap<Sprite, string[]>();
+function hiRows(s: Sprite): string[] {
+  let hr = hiCache.get(s);
+  if (hr) return hr;
+  const w = s.w, h = s.h;
+  const at = (x: number, y: number, p: string) => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return p;
+    const ch = s.rows[y][x];
+    return ch === undefined || ch === ' ' ? '.' : ch;
+  };
+  hr = [];
+  for (let y = 0; y < h; y++) {
+    let r0 = '', r1 = '';
+    for (let x = 0; x < w; x++) {
+      const p = at(x, y, '.');
+      const a = at(x, y - 1, p), b = at(x + 1, y, p), c = at(x - 1, y, p), d = at(x, y + 1, p);
+      let e0 = p, e1 = p, e2 = p, e3 = p;
+      if (c !== b && a !== d) {
+        if (a === c) e0 = a;
+        if (a === b) e1 = b;
+        if (d === c) e2 = c;
+        if (d === b) e3 = d;
+      }
+      r0 += e0 + e1; r1 += e2 + e3;
+    }
+    hr.push(r0, r1);
+  }
+  hiCache.set(s, hr);
+  return hr;
 }
 
 /** 文字列スプライトをランレングスで描く。x,y は左上 (整数化される) */
 export function drawSprite(g: Ctx, s: Sprite, x: number, y: number, o: DrawOpts = {}) {
-  x = Math.round(x); y = Math.round(y);
+  const q = o.flat ? 1 : 0.5;
+  const rows = o.flat ? s.rows : hiRows(s);
+  x = o.flat ? Math.round(x) : Math.round(x * 2) / 2;
+  y = o.flat ? Math.round(y) : Math.round(y * 2) / 2;
   const prev = g.globalAlpha;
   if (o.alpha !== undefined) g.globalAlpha = prev * o.alpha;
-  for (let r = 0; r < s.rows.length; r++) {
-    const row = s.rows[r];
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
     const n = row.length;
     let c = 0;
     while (c < n) {
@@ -39,7 +79,7 @@ export function drawSprite(g: Ctx, s: Sprite, x: number, y: number, o: DrawOpts 
       const col = s.pal[ch];
       if (col) {
         g.fillStyle = o.mono ?? (o.tint ? o.tint.c(col) : col);
-        g.fillRect(x + c, y + r, e - c, 1);
+        g.fillRect(x + c * q, y + r * q, (e - c) * q, q);
       }
       c = e;
     }
@@ -55,7 +95,7 @@ export function spriteToCanvas(s: Sprite, scale: number, silhouette?: string, pa
   const g = cv.getContext('2d')!;
   g.imageSmoothingEnabled = false;
   g.scale(scale, scale);
-  drawSprite(g, s, pad, pad, { mono: silhouette });
+  drawSprite(g, s, pad, pad, { mono: silhouette, flat: true });
   return cv;
 }
 

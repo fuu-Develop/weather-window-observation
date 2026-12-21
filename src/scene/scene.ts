@@ -1,4 +1,4 @@
-import { BW, BH, FrameCtx, SkyState, Vis, computeSky, newVis, updateVis, GL } from './core';
+import { S, BW, BH, FrameCtx, SkyState, Vis, computeSky, newVis, updateVis, GL } from './core';
 import { World } from '../types';
 import { Tinter } from '../gfx/tint';
 import { drawSky } from './sky';
@@ -29,11 +29,11 @@ export class Scene {
 
   constructor() {
     this.buf = document.createElement('canvas');
-    this.buf.width = BW; this.buf.height = BH;
+    this.buf.width = BW * S; this.buf.height = BH * S;
     this.g = this.buf.getContext('2d')!;
     this.g.imageSmoothingEnabled = false;
     this.shot = document.createElement('canvas');
-    this.shot.width = BW; this.shot.height = BH;
+    this.shot.width = BW * S; this.shot.height = BH * S;
   }
 
   /** 状態を急に切り替えるとき: 直前の画面を残してクロスフェード */
@@ -63,6 +63,8 @@ export class Scene {
   render(f: FrameCtx) {
     const g = f.g;
     const C = this.creatures;
+    g.setTransform(S, 0, 0, S, 0, 0);
+    g.imageSmoothingEnabled = false;
     g.globalAlpha = 1;
     g.fillStyle = '#000';
     g.fillRect(0, 0, BW, BH);
@@ -90,7 +92,7 @@ export class Scene {
     this.sparkles.draw(f);
     if (this.fade > 0) {
       g.globalAlpha = Math.min(1, this.fade);
-      g.drawImage(this.shot, 0, 0);
+      g.drawImage(this.shot, 0, 0, BW, BH);
       g.globalAlpha = 1;
       this.fade -= f.dt * 2.4;
     }

@@ -1,7 +1,8 @@
 import { FrameCtx, BW, HORIZON } from './core';
-import { clamp, hash, hash2, mulberry32, noise1, shade } from '../util';
+import { clamp, hash, hash2, hex, mulberry32, noise1, shade } from '../util';
 import { Tinter } from '../gfx/tint';
 import { seasonOf } from '../world';
+import { S, scale2x, blit } from '../gfx/hires';
 
 export const TREE = { x: 300, baseY: 188, ox: 241, oy: 34, w: 118, h: 156 };
 export const BUSH = { ox: 12, oy: 120, w: 78, h: 52 };
@@ -49,6 +50,9 @@ function pxDisc(g: CanvasRenderingContext2D, cx: number, cy: number, rx: number,
 /* ───────── 静的な庭 (壁・芝・飛び石・花壇・葉) ───────── */
 let gardenCv: HTMLCanvasElement | null = null;
 let gardenSnow: HTMLCanvasElement | null = null;
+let gardenHi: HTMLCanvasElement | null = null;
+let lawnHi: HTMLCanvasElement | null = null;
+let gardenSnowHi: HTMLCanvasElement | null = null;
 let gardenKey = '';
 let gardenSnowKey = '';
 
@@ -58,7 +62,6 @@ const LAWN: Record<string, string[]> = {
   autumn: ['#a0b457', '#8ca64b', '#7a9440', '#688238'],
   winter: ['#a8ad7e', '#989468', '#867f5a', '#746d4e'],
 };
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16);
 
 function bakeGarden(f: FrameCtx) {
   const T = f.ot;
@@ -72,18 +75,35 @@ function bakeGarden(f: FrameCtx) {
   const pal = LAWN[season];
   const n2 = (x: number, y: number, sx: number, sy: number, sd: number) =>
     noise1(x / sx + noise1(y / sy, sd + 5) * 2.2, sd) * 0.6 + noise1(y / sy + x / (sx * 2.4), sd + 9) * 0.4;
-  for (let y = LAWN_TOP; y < 192; y++) {
-    const p = (y - LAWN_TOP) / (192 - LAWN_TOP) * 3;
-    for (let x = 0; x < BW; x++) {
-      const patch = n2(x, y, 46, 9, 31) - 0.5;            // 日向/日陰の大きなむら
-      const dWall = Math.max(0, 1 - (y - LAWN_TOP) / 12);  // 壁際は暗い
-      const dTree = Math.max(0, 1 - Math.hypot((x - TREE.x) / 34, (y - 186) / 8)); // 木の根元
-      const dBush = Math.max(0, 1 - Math.hypot((x - 52) / 46, (y - 172) / 9));
-      const v = p + BAYER[(y & 3) * 4 + (x & 3)] - 0.5 + patch * 1.5 + dWall * 0.9 + dTree * 0.9 + dBush * 0.5;
-      const i = clamp(Math.round(v), 0, 3);
-      g.fillStyle = T.c(pal[i]);
-      g.fillRect(x, y, 1, 1);
+  // 半ドット精度で、4色のあいだを連続的に補間 (市松ディザなし)。細かな粒状感だけ ±0.12 段で足す
+  {
+    const W = BW * S, H = (192 - LAWN_TOP) * S;
+    if (!lawnHi) { lawnHi = document.createElement('canvas'); lawnHi.width = W; lawnHi.height = H; }
+    const lg = lawnHi.getContext('2d')!;
+    const img = lg.createImageData(W, H);
+    const d = img.data;
+    const pc = pal.map((h) => hex(h));
+    for (let yh = 0; yh < H; yh++) {
+      const y = LAWN_TOP + (yh + 0.5) / S;
+      const p = (y - LAWN_TOP) / (192 - LAWN_TOP) * 3;
+      for (let xh = 0; xh < W; xh++) {
+        const x = (xh + 0.5) / S;
+        const patch = n2(x, y, 46, 9, 31) - 0.5;
+        const dWall = Math.max(0, 1 - (y - LAWN_TOP) / 12);
+        const dTree = Math.max(0, 1 - Math.hypot((x - TREE.x) / 34, (y - 186) / 8));
+        const dBush = Math.max(0, 1 - Math.hypot((x - 52) / 46, (y - 172) / 9));
+        const grain = (hash2(xh, yh, 5) - 0.5) * 0.24;
+        const v = clamp(p - 0.5 + 0.5 + patch * 1.5 + dWall * 0.9 + dTree * 0.9 + dBush * 0.5 + grain, 0, 2.999);
+        const i0 = Math.floor(v), t = v - i0;
+        const c0 = pc[i0], c1 = pc[Math.min(3, i0 + 1)];
+        const o = (yh * W + xh) * 4;
+        d[o] = clamp(Math.round((c0[0] + (c1[0] - c0[0]) * t) * T.m[0]), 0, 255);
+        d[o + 1] = clamp(Math.round((c0[1] + (c1[1] - c0[1]) * t) * T.m[1]), 0, 255);
+        d[o + 2] = clamp(Math.round((c0[2] + (c1[2] - c0[2]) * t) * T.m[2]), 0, 255);
+        d[o + 3] = 255;
+      }
     }
+    lg.putImageData(img, 0, 0);
   }
   // 土のむき出し部分
   {
@@ -316,7 +336,7 @@ function bakeGardenSnow(f: FrameCtx) {
 }
 
 /* ───────── 木・植え込み (風に揺れる) ───────── */
-interface SwayLayer { cv: HTMLCanvasElement; snow: HTMLCanvasElement; key: string }
+interface SwayLayer { cv: HTMLCanvasElement; snow: HTMLCanvasElement; key: string; hi?: HTMLCanvasElement; snowHi?: HTMLCanvasElement }
 const treeL: SwayLayer = { cv: document.createElement('canvas'), snow: document.createElement('canvas'), key: '' };
 const bushL: SwayLayer = { cv: document.createElement('canvas'), snow: document.createElement('canvas'), key: '' };
 treeL.cv.width = treeL.snow.width = TREE.w; treeL.cv.height = treeL.snow.height = TREE.h;
@@ -471,28 +491,30 @@ function bakeBush(f: FrameCtx) {
   snowCap(bushL.cv, bushL.snow, T);
 }
 
+const BAND = 3;   // 半ドット3行ぶんずつ横ずれさせる (描画回数を減らす)
 function drawSway(f: FrameCtx, L: SwayLayer, ox: number, oy: number, anchorRow: number, phase: number, k: number) {
   const { g, t, vis } = f;
-  const cv = L.cv;
+  if (!L.hi) L.hi = scale2x(L.cv);
+  const hi = L.hi;
   const wind = vis.wind;
   const amp = (0.45 + wind * 0.26) * k;
   const lean = wind * 0.34 * k;
   const gust = noise1(t * 0.8 + phase, 3) * 2 - 1;
   const snowA = vis.snowCover;
-  for (let r = 0; r < cv.height; r++) {
-    const h = clamp((anchorRow - r) / anchorRow, 0, 1);
+  const rows = hi.height;
+  const w2 = hi.width / S;
+  // 半ドット刻みの行ごとに横ずれ → ゆらぎがなめらか
+  const offs = new Float32Array(rows);
+  for (let r = 0; r < rows; r++) {
+    const rl = r / S;
+    const h = clamp((anchorRow - rl) / anchorRow, 0, 1);
     const hh = h * Math.sqrt(h);
-    const off = Math.round((lean * (0.8 + 0.2 * gust) + amp * (Math.sin(t * 1.25 + r * 0.03 + phase) * 0.6 + gust * 0.4)) * hh);
-    g.drawImage(cv, 0, r, cv.width, 1, ox + off, oy + r, cv.width, 1);
+    offs[r] = Math.round((lean * (0.8 + 0.2 * gust) + amp * (Math.sin(t * 1.25 + rl * 0.03 + phase) * 0.6 + gust * 0.4)) * hh * S) / S;
   }
-  if (snowA > 0.02) {
+  for (let r = 0; r < rows; r += BAND) { const hgt = Math.min(BAND, rows - r); g.drawImage(hi, 0, r, hi.width, hgt, ox + offs[r + (hgt >> 1)], oy + r / S, w2, hgt / S); }
+  if (snowA > 0.02 && L.snowHi) {
     g.globalAlpha = snowA;
-    for (let r = 0; r < cv.height; r++) {
-      const h = clamp((anchorRow - r) / anchorRow, 0, 1);
-      const hh = h * Math.sqrt(h);
-      const off = Math.round((lean * (0.8 + 0.2 * gust) + amp * (Math.sin(t * 1.25 + r * 0.03 + phase) * 0.6 + gust * 0.4)) * hh);
-      g.drawImage(L.snow, 0, r, cv.width, 1, ox + off, oy + r, cv.width, 1);
-    }
+    for (let r = 0; r < rows; r += BAND) { const hgt = Math.min(BAND, rows - r); g.drawImage(L.snowHi, 0, r, hi.width, hgt, ox + offs[r + (hgt >> 1)], oy + r / S, w2, hgt / S); }
     g.globalAlpha = 1;
   }
 }
@@ -511,41 +533,47 @@ export function sunShadow(f: FrameCtx) {
 }
 
 function bakeShadows(sx: number, L: number) {
+  const W = BW * S, H = SH_H * S;
   if (!shadowCv) {
     shadowCv = document.createElement('canvas');
-    shadowCv.width = BW; shadowCv.height = SH_H;
+    shadowCv.width = W; shadowCv.height = H;
   }
   const g = shadowCv.getContext('2d')!;
-  const img = g.createImageData(BW, SH_H);
+  const img = g.createImageData(W, H);
   const d = img.data;
-  const put = (x: number, y: number, a: number) => {
-    if (x < 0 || y < LAWN_TOP - 5 || x >= BW || y >= 191) return;
-    const i = (y * BW + x) * 4;
-    const na = Math.max(d[i + 3], a);
-    d[i] = 22; d[i + 1] = 44; d[i + 2] = 58; d[i + 3] = na;
+  // 論理座標 (x,y) に、半ドット精度で影を落とす。縁は網点でなく連続的なアルファで消える
+  const putH = (xh: number, yh: number, a: number) => {
+    if (xh < 0 || xh >= W || yh < (LAWN_TOP - 5) * S || yh >= 191 * S) return;
+    const i = (yh * W + xh) * 4;
+    if (a <= d[i + 3]) return;
+    d[i] = 22; d[i + 1] = 44; d[i + 2] = 58; d[i + 3] = a;
   };
+  const put = (x: number, y: number, a: number) => putH(Math.round(x * S), Math.round(y * S), a);
   const dx = sx * L * 48;
   const dy = -clamp(L * 2.2, 1, 5);
   const ellipse = (cx: number, cy: number, rx: number, ry: number, a: number, dapple: number, seed: number) => {
-    for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
-      for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+    for (let yh = Math.floor((cy - ry) * S); yh <= Math.ceil((cy + ry) * S); yh++) {
+      const y = (yh + 0.5) / S;
+      for (let xh = Math.floor((cx - rx) * S); xh <= Math.ceil((cx + rx) * S); xh++) {
+        const x = (xh + 0.5) / S;
         const e = Math.hypot((x - cx) / rx, (y - cy) / ry);
-        if (e > 1.05) continue;
-        // 縁はディザで崩し、木漏れ日の穴をあける
-        const edge = e > 0.72 ? (BAYER[(y & 3) * 4 + (x & 3)] > (e - 0.72) / 0.33 ? 1 : 0) : 1;
-        if (!edge) continue;
-        if (dapple > 0 && hash2(x >> 1, y, seed) < dapple * (0.25 + (1 - e) * 0.5)) continue;
-        put(x, y, a);
+        if (e > 1.04) continue;
+        let k = e < 0.6 ? 1 : 1 - clamp((e - 0.6) / 0.44, 0, 1);
+        k = k * k * (3 - 2 * k);
+        // 木漏れ日: 穴をあけるのではなく、ところどころ透かす
+        if (dapple > 0 && hash2(Math.floor(x), Math.floor(y), seed) < dapple * (0.25 + (1 - e) * 0.5)) k *= 0.22;
+        if (k > 0.01) putH(xh, yh, Math.round(a * k));
       }
     }
   };
   // 木: 幹の影 + 樹冠の影 (木漏れ日つき)
   const tbx = TREE.x, tby = TREE.baseY - 1;
   const tcx = tbx + dx * 0.95, tcy = tby - 5 + dy * 2;
-  for (let i = 0; i <= 14; i++) {
-    const t = i / 14;
-    const px = Math.round(tbx + (tcx - tbx) * t), py = Math.round(tby + (tcy - tby) * t);
-    put(px, py, 150); put(px + 1, py, 150); if (t < 0.5) put(px - 1, py, 130);
+  for (let i = 0; i <= 28; i++) {
+    const t = i / 28;
+    const px = tbx + (tcx - tbx) * t, py = tby + (tcy - tby) * t;
+    for (let ox = -1; ox <= 1.5; ox += 0.5) put(px + ox, py, ox < 0 ? 130 : 150);
+    put(px, py + 0.5, 140);
   }
   ellipse(tcx, tcy, 30 + L * 4, 6 + L * 1.2, 150, 0.55, 71);
   // 植え込み
@@ -556,14 +584,13 @@ function bakeShadows(sx: number, L: number) {
   for (const [sx0, sy0, rx, ry] of [[168, 160, 7, 2], [164, 165, 9, 3], [159, 172, 12, 3], [152, 180, 15, 4], [143, 188, 19, 5]]) {
     ellipse(sx0 + sx * 3, sy0 + 2, rx, ry, 100, 0, 0);
   }
-  // 塀の影 (庭に落ちる帯)
+  // 塀の影 (庭に落ちる帯): 上が濃く、下へなめらかに薄れる
   const wallH = 3 + L * 2.2;
-  for (let y = LAWN_TOP; y < LAWN_TOP + wallH + 2; y++) {
-    const k = (y - LAWN_TOP) / (wallH + 2);
-    for (let x = 0; x < BW; x++) {
-      if (BAYER[(y & 3) * 4 + (x & 3)] > 0.95 - k) continue;
-      put(x, y, 120 - k * 50);
-    }
+  for (let yh = LAWN_TOP * S; yh < (LAWN_TOP + wallH + 3) * S; yh++) {
+    const k = (yh / S - LAWN_TOP) / (wallH + 3);
+    const a = Math.round(125 * (1 - k) * (1 - k * 0.4));
+    if (a <= 0) continue;
+    for (let xh = 0; xh < W; xh++) putH(xh, yh, a);
   }
   g.putImageData(img, 0, 0);
 }
@@ -577,7 +604,7 @@ export function drawShadows(f: FrameCtx) {
   const key = `${Math.round(sun.sx * 24)}|${Math.round(sun.L * 10)}`;
   if (key !== shadowKey || !shadowCv) { bakeShadows(sun.sx, sun.L); shadowKey = key; }
   f.g.globalAlpha = clamp(strength, 0, 0.65);
-  f.g.drawImage(shadowCv!, 0, 0);
+  f.g.drawImage(shadowCv!, 0, 0, BW, SH_H);
   f.g.globalAlpha = 1;
 }
 
@@ -590,16 +617,17 @@ export function drawGarden(f: FrameCtx) {
   const { g, ot } = f;
   const month = f.w.month;
   const key = `${ot.key}|${month}`;
-  if (key !== gardenKey || !gardenCv) { bakeGarden(f); gardenKey = key; treeL.key = ''; bushL.key = ''; gardenSnowKey = ''; }
-  g.drawImage(gardenCv!, 0, 0);
+  if (key !== gardenKey || !gardenCv) { bakeGarden(f); gardenHi = scale2x(gardenCv!); gardenKey = key; treeL.key = ''; bushL.key = ''; gardenSnowKey = ''; }
+  g.drawImage(lawnHi!, 0, LAWN_TOP, BW, lawnHi!.height / S);
+  blit(g, gardenHi!);
   const sc = f.vis.snowCover;
   if (sc > 0.02) {
-    if (gardenSnowKey !== key) { bakeGardenSnow(f); gardenSnowKey = key; }
-    g.globalAlpha = sc; g.drawImage(gardenSnow!, 0, 0); g.globalAlpha = 1;
+    if (gardenSnowKey !== key) { bakeGardenSnow(f); gardenSnowHi = scale2x(gardenSnow!); gardenSnowKey = key; }
+    g.globalAlpha = sc; blit(g, gardenSnowHi!); g.globalAlpha = 1;
   }
   drawShadows(f);
-  if (bushL.key !== key) { bakeBush(f); bushL.key = key; }
-  if (treeL.key !== key) { bakeTree(f); treeL.key = key; }
+  if (bushL.key !== key) { bakeBush(f); bushL.hi = scale2x(bushL.cv); bushL.snowHi = scale2x(bushL.snow); bushL.key = key; }
+  if (treeL.key !== key) { bakeTree(f); treeL.hi = scale2x(treeL.cv); treeL.snowHi = scale2x(treeL.snow); treeL.key = key; }
   drawSway(f, bushL, BUSH.ox, BUSH.oy, BUSH.h, 1.7, 0.55);
   drawSway(f, treeL, TREE.ox, TREE.oy, TREE.baseY - TREE.oy - 6, 0, 1);
 }

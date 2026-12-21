@@ -4,6 +4,7 @@ import { SpeciesId } from '../data/species';
 import { Prefecture, LandmarkSpec, LocalPart } from '../data/prefectureData';
 import { drawCreature, creatureBox, drawPlant, plantBox, landmarkBox, Pose } from '../gfx/localart';
 import { clamp } from '../util';
+import { drawSmooth } from '../gfx/hires';
 
 /** ご当地ランドマークを遠景に置く x (1つ目 / 2つ目) */
 export const LM_X = [118, 218];
@@ -93,9 +94,11 @@ export class LocalCreature extends Creature {
       g.fillStyle = '#7fe0c8'; g.beginPath(); g.ellipse(this.x, y - 9, 11, 15, 0, 0, Math.PI * 2); g.fill(); g.restore();
       g.globalAlpha = a * 0.9;
     }
-    drawCreature(g, (h) => f.ot.c(h), this.pref.creature, this.x, y + (this.tpl === 'shade' ? Math.round(Math.sin(t * 1.2)) : 0), pose);
-    g.globalAlpha = 1;
     const b = this.box;
+    const yy = y + (this.tpl === 'shade' ? Math.round(Math.sin(t * 1.2)) : 0);
+    const M = 14;
+    drawSmooth(g, this.x - b.w / 2 - M, yy - b.h - M, b.w + M * 2, b.h + M * 2, (tg) => drawCreature(tg, (h) => f.ot.c(h), this.pref.creature, this.x, yy, pose));
+    g.globalAlpha = 1;
     const bx = this.tpl === 'seabird' ? this.x - b.w / 2 : this.x - b.w / 2;
     this.rects = [{ x: bx, y: y - b.h + (this.tpl === 'seabird' ? b.h / 2 : 0), w: b.w, h: b.h }];
   }
@@ -125,14 +128,19 @@ export class LocalPlant extends Creature {
     g.globalAlpha = a;
     if (pot) {
       const cx = this.x, b = 219;
-      g.fillStyle = 'rgba(40,24,10,0.28)'; g.fillRect(cx - 9, b, 19, 2);
-      const R = (c: string, x: number, y: number, w: number, h: number) => { g.fillStyle = T.c(c); g.fillRect(x, y, w, h); };
-      R('#8f4426', cx - 8, b - 11, 17, 3); R('#c4683c', cx - 8, b - 11, 17, 2); R('#e08a58', cx - 8, b - 11, 17, 1); R('#3b2a22', cx - 7, b - 12, 15, 2);
-      for (let y = 0; y < 8; y++) { const half = 6 - Math.floor(y / 3); R('#b85a32', cx - half, b - 8 + y, half * 2 + 1, 1); R('#d27a4c', cx - half, b - 8 + y, 2, 1); R('#8a4222', cx + half - 1, b - 8 + y, 2, 1); }
+      g.fillStyle = 'rgba(40,24,10,0.28)'; g.beginPath(); g.ellipse(cx + 0.5, b + 0.8, 10, 1.6, 0, 0, Math.PI * 2); g.fill();
+      const rg = g.createLinearGradient(cx - 8, 0, cx + 9, 0);
+      rg.addColorStop(0, T.c('#e08a58')); rg.addColorStop(0.35, T.c('#c4683c')); rg.addColorStop(1, T.c('#8f4426'));
+      g.fillStyle = T.c('#3b2a22'); g.beginPath(); g.ellipse(cx + 0.5, b - 11.4, 7.6, 1.3, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = rg; g.beginPath(); g.moveTo(cx - 8.5, b - 11); g.lineTo(cx + 9.5, b - 11); g.lineTo(cx + 9.5, b - 8); g.lineTo(cx - 8.5, b - 8); g.closePath(); g.fill();
+      const bg = g.createLinearGradient(cx - 6, 0, cx + 7, 0);
+      bg.addColorStop(0, T.c('#d27a4c')); bg.addColorStop(0.3, T.c('#b85a32')); bg.addColorStop(1, T.c('#7e3a1e'));
+      g.fillStyle = bg; g.beginPath(); g.moveTo(cx - 6.5, b - 8); g.lineTo(cx + 7.5, b - 8); g.lineTo(cx + 4.6, b); g.lineTo(cx - 3.6, b); g.closePath(); g.fill();
     }
-    drawPlant(g, (h) => T.c(h), s, this.x, this.base, t, bloom, f.vis.wind);
-    g.globalAlpha = 1;
     const b = plantBox(s);
+    const M = 12;
+    drawSmooth(g, this.x - b.w / 2 - M, this.base - b.h - M, b.w + M * 2, b.h + M * 2 + 4, (tg) => drawPlant(tg, (h) => T.c(h), s, this.x, this.base, t, bloom, f.vis.wind));
+    g.globalAlpha = 1;
     this.rects = [{ x: this.x - b.w / 2, y: this.base - b.h, w: b.w, h: b.h }];
   }
 }

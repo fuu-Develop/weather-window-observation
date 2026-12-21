@@ -1,8 +1,8 @@
+import { S, hiCanvas, blit } from '../gfx/hires';
 import { FrameCtx, GL, BW, BH } from './core';
 import { clamp, hash, hash2, lerp, smooth } from '../util';
 import { seasonOf } from '../world';
 
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16);
 
 let beamCv: HTMLCanvasElement | null = null;
 let beamKey = '';
@@ -47,35 +47,37 @@ export function drawAtmos(f: FrameCtx) {
   const { slope, list } = beams(f);
   // 光の筋は条件が変わるまでキャッシュ (ゆらぎは全体の透明度で表現)
   const key = `${Math.round((f.sky.sunU ?? 0.5) * 80)}|${Math.round(k * 12)}|${f.sky.elev < 0.35 ? 1 : 0}`;
-  if (!beamCv) { beamCv = document.createElement('canvas'); beamCv.width = BW; beamCv.height = 192; }
+  if (!beamCv) beamCv = hiCanvas(BW, 192).cv;
   if (key !== beamKey) {
     beamKey = key;
     const c = beamCv.getContext('2d')!;
+    c.setTransform(S, 0, 0, S, 0, 0);
     c.clearRect(0, 0, BW, 192);
     const warm = f.sky.elev < 0.35 ? '255,214,150' : '255,244,206';
     for (const b of list) {
-      for (let y = GL.y0; y < 176; y += 1) {
+      for (let y = GL.y0; y < 176; y += 0.5) {
         const fy = (y - GL.y0) / (176 - GL.y0);
         const fade = Math.sin(Math.PI * Math.min(1, fy * 1.25 + 0.04)) * (1 - fy * 0.5);
         const cx = b.x + (y - GL.y0) * slope * 1.9;
         const half = b.w * (0.55 + fy * 0.65) / 2;
         const alpha = 0.15 * k * (0.6 + 0.4 * hash(b.x * 0.3)) * fade;
         if (alpha < 0.004) continue;
-        c.fillStyle = `rgba(${warm},${alpha.toFixed(3)})`;
-        const x0 = Math.round(cx - half), x1 = Math.round(cx + half);
-        c.fillRect(x0 + 3, y, x1 - x0 - 6, 1);
-        for (let e = 0; e < 3; e++) {
-          c.fillStyle = `rgba(${warm},${(alpha * (0.3 + e * 0.25)).toFixed(3)})`;
-          if (BAYER[(y & 3) * 4 + ((x0 + e) & 3)] < 0.6) c.fillRect(x0 + e, y, 1, 1);
-          if (BAYER[(y & 3) * 4 + ((x1 - e) & 3)] < 0.6) c.fillRect(x1 - e - 1, y, 1, 1);
-        }
+        // 横方向になめらかに薄れる光の筋 (縁を網点で崩さない)
+        const gr = c.createLinearGradient(cx - half, 0, cx + half, 0);
+        gr.addColorStop(0, `rgba(${warm},0)`);
+        gr.addColorStop(0.18, `rgba(${warm},${(alpha * 0.8).toFixed(3)})`);
+        gr.addColorStop(0.5, `rgba(${warm},${alpha.toFixed(3)})`);
+        gr.addColorStop(0.82, `rgba(${warm},${(alpha * 0.8).toFixed(3)})`);
+        gr.addColorStop(1, `rgba(${warm},0)`);
+        c.fillStyle = gr;
+        c.fillRect(cx - half, y, half * 2, 0.5);
       }
     }
   }
   g.save();
   g.globalCompositeOperation = 'lighter';
   g.globalAlpha = 0.82 + 0.18 * Math.sin(t * 0.35);
-  g.drawImage(beamCv, 0, 0);
+  blit(g, beamCv);
   g.restore();
   // ほこり・花粉
   const spring = seasonOf(f.w.month) === 'spring';
@@ -97,8 +99,10 @@ export function drawAtmos(f: FrameCtx) {
     g.globalAlpha = clamp(k * (0.18 + inBeam * 0.55) * tw, 0, 0.85);
     g.fillStyle = spring && i % 2 ? '#ffe9a0' : '#fffbe8';
     const big = hash2(i, 5, 3) > 0.82;
-    g.fillRect(Math.round(x), Math.round(y), big ? 2 : 1, 1);
-    if (big) g.fillRect(Math.round(x), Math.round(y) + 1, 1, 1);
+    const q = big ? 1 : 0.5;
+    const fx = Math.round(x * 2) / 2, fy2 = Math.round(y * 2) / 2;
+    g.fillRect(fx, fy2, q, q);
+    if (big) { g.globalAlpha *= 0.4; g.fillRect(fx - 0.5, fy2 - 0.5, 2, 2); }
   }
   g.globalAlpha = 1;
 }
@@ -110,32 +114,34 @@ export function drawSunPatches(f: FrameCtx) {
   const { g } = f;
   const u = f.sky.sunU ?? 0.5;
   const key = `${Math.round(u * 80)}|${Math.round(k * 12)}|${f.sky.elev < 0.35 ? 1 : 0}`;
-  if (!patchCv) { patchCv = document.createElement('canvas'); patchCv.width = BW; patchCv.height = BH; }
+  if (!patchCv) patchCv = hiCanvas(BW, BH).cv;
   if (key !== patchKey) {
     patchKey = key;
     const c = patchCv.getContext('2d')!;
+    c.setTransform(S, 0, 0, S, 0, 0);
     c.clearRect(0, 0, BW, BH);
     const shift = (u - 0.5) * 110 + 30;   // 太陽が西に傾くほど左へ
     const warm = f.sky.elev < 0.35 ? '255,196,120' : '255,232,176';
     for (const [x0, x1] of [[16, 186], [200, 368]]) {
-      for (let y = 205; y < 222; y++) {
+      const sx0 = x0 + shift, sx1 = x1 + shift;
+      for (let y = 205; y < 222; y += 0.5) {
         const ky = (y - 205) / 17;
-        c.fillStyle = `rgba(${warm},${(0.3 * k * (1 - ky * 0.35)).toFixed(3)})`;
-        const sx0 = x0 + shift, sx1 = x1 + shift;
-        let runStart = -1;
-        const flush = (x: number) => { if (runStart >= 0) { c.fillRect(runStart, y, x - runStart, 1); runStart = -1; } };
-        for (let x = Math.max(4, Math.round(sx0)); x < Math.min(BW - 4, Math.round(sx1)); x++) {
-          const mullion = Math.abs(x - (192 + shift)) < 5;
-          const edge = Math.min(x - sx0, sx1 - x);
-          const skip = mullion || (edge < 4 && BAYER[(y & 3) * 4 + (x & 3)] > edge / 4);
-          if (skip) flush(x); else if (runStart < 0) runStart = x;
+        const base = 0.3 * k * (1 - ky * 0.35);
+        for (let x = Math.max(4, sx0); x < Math.min(BW - 4, sx1); x += 0.5) {
+          const mull = Math.abs(x - (192 + shift));
+          if (mull < 4) continue;
+          // 縁・方立の影はなめらかに (網点なし)
+          const edge = Math.min(x - sx0, sx1 - x, (mull - 4) * 1.5);
+          const a = base * clamp(edge / 4, 0, 1);
+          if (a < 0.004) continue;
+          c.fillStyle = `rgba(${warm},${a.toFixed(3)})`;
+          c.fillRect(x, y, 0.5, 0.5);
         }
-        flush(Math.min(BW - 4, Math.round(sx1)));
       }
     }
   }
   g.save();
   g.globalCompositeOperation = 'lighter';
-  g.drawImage(patchCv, 0, 0);
+  blit(g, patchCv);
   g.restore();
 }

@@ -14,6 +14,7 @@ export const hooks = {
   onVoice: (_id: SpeciesId) => {},
 };
 
+const rh = (v: number) => Math.round(v * 2) / 2;
 const easeOut = (p: number) => 1 - Math.pow(1 - clamp(p, 0, 1), 3);
 
 function disc(g: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
@@ -110,9 +111,9 @@ class Sparrow extends Creature {
     if (this.hopT >= 0) y -= Math.sin(clamp((t - this.hopT) / 0.26, 0, 1) * Math.PI) * 5;
     const pk = this.poked(f, 0.5);
     if (pk >= 0) y -= Math.sin(pk * Math.PI) * 9;
-    y += Math.sin(t * 2.4) > 0.8 ? 1 : 0;
+    y += Math.sin(t * 2.4) > 0.8 ? 0.5 : 0;   // ほんのわずかな呼吸
     const flip = this.dir > 0;
-    const x0 = Math.round(this.x - 8);
+    const x0 = rh(this.x - 8);
     // 窓台に落ちる影 (太陽の向きに少しずれる。跳ねると小さく薄くなる)
     {
       const sun = sunShadow(f);
@@ -199,7 +200,7 @@ class Gecko extends Creature {
     const { g, t } = f;
     const fr = this.moving && Math.floor(t * 3.5) % 2 === 1 ? GECKO[1] : GECKO[0];
     const pk = this.poked(f, 0.4);
-    const x = Math.round(this.x) + (pk >= 0 ? Math.round(Math.sin(pk * 20) * 1) : 0), y = Math.round(this.y);
+    const x = rh(this.x) + (pk >= 0 ? Math.round(Math.sin(pk * 20) * 1) : 0), y = rh(this.y);
     const pa = clamp(this.presence, 0, 1);
     // ガラスに貼りついている感じ: ずれた半透明の影 → 少し透けた本体 → 夜は青みを重ねる
     g.globalAlpha = pa * 0.3;
@@ -637,22 +638,23 @@ export class CreatureManager {
     }
     return null;
   }
-  /** ホバー中の強調: 角のブラケット + ほのかな光 */
+  /** ホバー中の強調: やわらかい光のにじみ + 半ドット幅の細いブラケット (世界観を壊さない程度) */
   drawHover(f: FrameCtx) {
     const h = this.hover;
     if (!h || !h.c.interactive) return;
     const { g, t } = f;
     const r = h.r;
-    const a = 0.55 + 0.3 * Math.sin(t * 6);
-    const x0 = Math.round(r.x) - 2, y0 = Math.round(r.y) - 2, x1 = Math.round(r.x + r.w) + 2, y1 = Math.round(r.y + r.h) + 2;
-    g.globalAlpha = a;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 4.2);
+    const x0 = r.x - 2, y0 = r.y - 2, x1 = r.x + r.w + 2, y1 = r.y + r.h + 2;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    glow(g, cx, cy, Math.max(x1 - x0, y1 - y0) * (0.75 + pulse * 0.08), '255,240,190', 0.14 + pulse * 0.05);
+    g.globalAlpha = 0.5 + 0.3 * pulse;
     g.fillStyle = '#fff6c8';
-    const L = 3;
+    const L = 3.5, T = 0.5;
     for (const [px, py, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]] as [number, number, number, number][]) {
-      g.fillRect(sx > 0 ? px : px - L + 1, py, L, 1);
-      g.fillRect(px, sy > 0 ? py : py - L + 1, 1, L);
+      g.fillRect(sx > 0 ? px : px - L, sy > 0 ? py : py - T, L, T);
+      g.fillRect(sx > 0 ? px : px - T, sy > 0 ? py : py - L, T, L);
     }
     g.globalAlpha = 1;
-    glow(g, (x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) * 0.8, '255,240,190', 0.1);
   }
 }

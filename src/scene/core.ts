@@ -4,6 +4,7 @@ import { Tinter } from '../gfx/tint';
 import { Ctx } from '../gfx/sprite';
 import type { Prefecture } from '../data/prefectureData';
 
+export { S } from '../gfx/hires';
 export const BW = 384;
 export const BH = 240;
 

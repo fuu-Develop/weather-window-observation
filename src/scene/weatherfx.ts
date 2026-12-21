@@ -1,3 +1,4 @@
+import { S, hiCanvas, blit } from '../gfx/hires';
 import { FrameCtx, BW, GL, PANES } from './core';
 import { clamp, hash, hash2, mixRGB, mulberry32, noise1, rgbStr, smooth, hex, RGB } from '../util';
 import { foliageFor, canopyPoint } from './garden';
@@ -271,19 +272,16 @@ export function drawGlassDrops(f: FrameCtx) {
 
 /* ───────── 霜 (ガラスの隅) ───────── */
 const frostCache: (HTMLCanvasElement | null)[] = [null, null, null, null];
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16);
 
 function makeFrost(level: number): HTMLCanvasElement {
-  const cv = document.createElement('canvas');
-  cv.width = BW; cv.height = 192;
-  const g = cv.getContext('2d')!;
+  const { cv, g } = hiCanvas(BW, 192);
   const rnd = mulberry32(900 + level);
   const size = [0, 13, 20, 29][level];
   const fern = (x: number, y: number, dx: number, dy: number, len: number, depth: number) => {
     const x1 = x + dx * len, y1 = y + dy * len;
     const n = Math.ceil(len);
     g.fillStyle = depth > 1 ? 'rgba(255,255,255,0.85)' : 'rgba(215,238,255,0.65)';
-    for (let i = 0; i <= n; i++) g.fillRect(Math.round(x + (x1 - x) * (i / n)), Math.round(y + (y1 - y) * (i / n)), 1, 1);
+    for (let i = 0; i <= n * 2; i++) g.fillRect(Math.round((x + (x1 - x) * (i / (n * 2))) * 2) / 2, Math.round((y + (y1 - y) * (i / (n * 2))) * 2) / 2, 0.5, 0.5);
     if (depth <= 0 || len < 3) return;
     for (const q of [0.3, 0.55, 0.8]) {
       const px = x + (x1 - x) * q, py = y + (y1 - y) * q;
@@ -301,13 +299,11 @@ function makeFrost(level: number): HTMLCanvasElement {
     for (const [cx, cy, sx, sy] of corners) {
       const sz = size * (sy < 0 ? 1.05 : 0.78) * (0.85 + rnd() * 0.3);
       // ごく薄いもや
-      for (let y = 0; y < sz * 0.7; y++) for (let x = 0; x < sz * 0.7; x++) {
+      for (let y = 0; y < sz * 0.7; y += 0.5) for (let x = 0; x < sz * 0.7; x += 0.5) {
         const d = Math.sqrt(x * x + y * y) / (sz * 0.7);
         if (d > 1) continue;
-        if (BAYER[(y & 3) * 4 + (x & 3)] < (1 - d) * (1 - d) * 0.4) {
-          g.fillStyle = 'rgba(235,245,255,0.3)';
-          g.fillRect(cx + x * sx, cy + y * sy, 1, 1);
-        }
+        g.fillStyle = `rgba(235,245,255,${((1 - d) * (1 - d) * 0.14).toFixed(3)})`;
+        g.fillRect(cx + x * sx, cy + y * sy, 0.5, 0.5);
       }
       const spokes = [0, 5, 6, 8][level];
       for (let i = 0; i < spokes; i++) {
@@ -320,55 +316,56 @@ function makeFrost(level: number): HTMLCanvasElement {
 }
 
 let reflCv: HTMLCanvasElement | null = null;
-/** 不規則な映り込み: 斜めの筋が途切れ、太さもゆらぐ (縞模様にならないように) */
+/** 不規則な映り込み: 斜めの筋が途切れ、太さもゆらぐ。半ドット刻みで滑らかな縁にする */
 function makeRefl(): HTMLCanvasElement {
-  const cv = document.createElement('canvas');
-  cv.width = BW; cv.height = 192;
-  const g = cv.getContext('2d')!;
+  const { cv, g } = hiCanvas(BW, 192);
   const bands: [number, number, number, number][] = [[74, 14, 0.07, 3], [98, 4, 0.08, 5], [252, 18, 0.05, 7], [284, 5, 0.07, 9], [330, 8, 0.04, 11]];
   for (const [x0, w, a, sd] of bands) {
     for (const pane of PANES) {
-      for (let y = pane.y0 + 2; y < pane.y1 - 2; y++) {
-        const gap = noise1(y * 0.045 + sd, sd);                  // 途切れ
+      for (let y = pane.y0 + 2; y < pane.y1 - 2; y += 0.5) {
+        const gap = noise1(y * 0.045 + sd, sd);
         if (gap < 0.38) continue;
         const k = Math.min(1, (gap - 0.38) * 4);
-        const x = Math.round(x0 - (y - GL.y0) * 0.55 + (noise1(y * 0.09, sd + 3) - 0.5) * 6);
-        const ww = Math.max(1, Math.round(w * (0.6 + noise1(y * 0.06, sd + 6) * 0.8)));
-        // ペイン内に収める
+        const x = Math.round((x0 - (y - GL.y0) * 0.55 + (noise1(y * 0.09, sd + 3) - 0.5) * 6) * 2) / 2;
+        const ww = Math.max(1, w * (0.6 + noise1(y * 0.06, sd + 6) * 0.8));
         const xa = Math.max(pane.x0 + 2, x), xb = Math.min(pane.x1 - 2, x + ww);
         if (xb <= xa) continue;
+        // 筋の中心が濃く、左右の縁がやわらかく消える
+        g.fillStyle = `rgba(255,255,255,${(a * k * 0.45).toFixed(3)})`;
+        g.fillRect(xa - 0.5, y, xb - xa + 1, 0.5);
         g.fillStyle = `rgba(255,255,255,${(a * k).toFixed(3)})`;
-        g.fillRect(xa, y, xb - xa, 1);
-        // 筋の縁だけ少し明るい
-        if (hash2(x, y, sd) > 0.55) { g.fillStyle = `rgba(255,255,255,${(a * k * 0.9).toFixed(3)})`; g.fillRect(xa, y, 1, 1); }
+        g.fillRect(xa, y, xb - xa, 0.5);
       }
     }
   }
   return cv;
 }
 
-/** ムラのある曇り (結露): 縁と下端に溜まり、中央はまだらに抜ける */
+/** ムラのある曇り (結露): 縁と下端に溜まり、中央はまだらに抜ける。網点を使わず、半ドット精度のなめらかな透明度で描く */
 function makeHaze(): HTMLCanvasElement {
+  const W = BW * S, H = 192 * S;
   const cv = document.createElement('canvas');
-  cv.width = BW; cv.height = 192;
+  cv.width = W; cv.height = H;
   const g = cv.getContext('2d')!;
-  const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const img = g.createImageData(W, H);
+  const d = img.data;
   for (const p of PANES) {
-    for (let y = p.y0; y < p.y1; y++) {
-      for (let x = p.x0; x < p.x1; x++) {
-        const edge = Math.min(x - p.x0, p.x1 - x, y - p.y0) ;
+    for (let yh = Math.floor(p.y0 * S); yh < p.y1 * S; yh++) {
+      const y = (yh + 0.5) / S;
+      for (let xh = Math.floor(p.x0 * S); xh < p.x1 * S; xh++) {
+        const x = (xh + 0.5) / S;
+        const edge = Math.min(x - p.x0, p.x1 - x, y - p.y0);
         const down = (y - p.y0) / (p.y1 - p.y0);
         const n = noise1(x * 0.035 + noise1(y * 0.05, 4) * 2, 21) * 0.55 + noise1(y * 0.03 + x * 0.012, 27) * 0.45;
-        let v = n * 0.55 + Math.max(0, 1 - edge / 22) * 0.45 + Math.pow(down, 3) * 0.4;
-        v -= 0.38;
+        let v = n * 0.55 + Math.max(0, 1 - edge / 22) * 0.45 + Math.pow(down, 3) * 0.4 - 0.38;
         if (v <= 0) continue;
-        const th = bayer[(y & 3) * 4 + (x & 3)] / 16;
-        if (v * 2.2 < th) continue;
-        g.fillStyle = `rgba(232,242,255,${Math.min(0.2, 0.05 + v * 0.22).toFixed(3)})`;
-        g.fillRect(x, y, 1, 1);
+        const a = Math.min(0.2, v * 0.3) * (0.92 + hash2(xh, yh, 3) * 0.16);
+        const i = (yh * W + xh) * 4;
+        d[i] = 232; d[i + 1] = 242; d[i + 2] = 255; d[i + 3] = Math.round(a * 255);
       }
     }
   }
+  g.putImageData(img, 0, 0);
   return cv;
 }
 let hazeCv: HTMLCanvasElement | null = null;
@@ -377,18 +374,18 @@ export function drawGlassOverlay(f: FrameCtx) {
   const { g, vis, sky, t } = f;
   if (!reflCv) reflCv = makeRefl();
   g.globalAlpha = 0.5 + 0.5 * sky.daylight;
-  g.drawImage(reflCv, 0, 0);
+  blit(g, reflCv);
   // 曇り: 湿度・霧・低温で濃くなる
   if (!hazeCv) hazeCv = makeHaze();
   const hz = clamp(0.28 + vis.humid * 0.7 + vis.fog * 0.5 + vis.frost * 0.25 + vis.rain * 0.2 - 0.15, 0, 1);
   g.globalAlpha = hz * 0.75;
-  g.drawImage(hazeCv, 0, 0);
+  blit(g, hazeCv);
   g.globalAlpha = 1;
   if (vis.frost > 0.02) {
     const lv = vis.frostLevel;
     if (!frostCache[lv]) frostCache[lv] = makeFrost(lv);
     g.globalAlpha = vis.frost * (0.55 + 0.45 * sky.daylight) ;
-    g.drawImage(frostCache[lv]!, 0, 0);
+    blit(g, frostCache[lv]!);
     g.globalAlpha = 1;
     // きらめき
     const n = 6;
@@ -409,14 +406,9 @@ export function drawGlassOverlay(f: FrameCtx) {
   }
   // 夜: 室内灯のぼんやりした映り込み
   if (sky.night > 0.3) {
-    for (let r = 12; r > 2; r -= 3) {
-      g.globalAlpha = 0.025 * sky.night;
-      g.fillStyle = '#ffd9a0';
-      for (let y = -r; y <= r; y++) {
-        const hw = Math.floor(Math.sqrt(r * r - y * y));
-        g.fillRect(332 - hw, 36 + y, hw * 2, 1);
-      }
-    }
+    const lg = g.createRadialGradient(332, 36, 0, 332, 36, 14);
+    lg.addColorStop(0, `rgba(255,217,160,${0.08 * sky.night})`); lg.addColorStop(1, 'rgba(255,217,160,0)');
+    g.fillStyle = lg; g.fillRect(316, 20, 32, 32);
     g.globalAlpha = 1;
   }
 }
