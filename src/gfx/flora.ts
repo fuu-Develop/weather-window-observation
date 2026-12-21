@@ -221,56 +221,65 @@ function bloomHead(px: Px, s: PlantSpec, x: number, y: number, i: number) {
 function drawBloom(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
   const lc = s.c[2];
   const hib = has(s.f, 'hibiscus'), big = hib || has(s.f, 'lily') || has(s.f, 'peony') || has(s.f, 'rose');
-  const n = hib ? 2 : 3;
+  const n = hib ? 3 : 5;
   const lcs = [sh(lc, -0.32), sh(lc, -0.12), lc, sh(lc, 0.2)];
-  groundShadow(px, FAX, 17, 2);
-  // 根生葉
-  for (let k = -3; k <= 3; k++) {
-    const dir = k < 0 ? -1 : 1, L = 6 + (3 - Math.abs(k)) * 1.5;
-    for (let r = 0; r < L; r++) {
-      const x = FAX + k * 2 + dir * r * 0.75, y = FAY - 1 - r * 0.8 + Math.pow(r / L, 2) * 2.6;
-      dot(px, r < 2 ? lcs[0] : (k + r) % 3 === 0 ? lcs[3] : lcs[2], x, y, 1, 1);
-      if (r > 1 && r < L - 1) dot(px, lcs[1], x, y + 1, 1, 1);
-    }
+  const seed = s.name.length * 3 + 5;
+  groundShadow(px, FAX, 19, 2);
+  // 株元の葉のこんもりした茂み (茎が細く目立たないよう、葉で包む)
+  mass(px, FAX, FAY - 5, hib ? 17 : 15, 6.5, ramp(sh(lc, -0.05)), { seed, tone: -0.05, jag: 0.34 });
+  for (let k = -5; k <= 5; k++) {
+    const dir = k < 0 ? -1 : 1;
+    leaf(px, (k + 5) % 2 ? lcs[3] : lcs[2], FAX + k * 2.6, FAY - 5, dir * (5 + (5 - Math.abs(k)) * 0.5), -4 - (k % 2 ? 1 : 0));
   }
+  const heads: { x: number; y: number; i: number }[] = [];
   for (let i = 0; i < n; i++) {
-    const x0 = R(FAX + (i - (n - 1) / 2) * (hib ? 15 : 12) + (rnd() - 0.5) * 2);
-    const h = (big ? 28 : 24) + (i % 2) * 5 + (i === 1 ? 2 : 0);
-    const topX = R(x0 + (rnd() - 0.5) * 5);
-    // 茎 (わずかに曲がる)
+    const x0 = R(FAX + (i - (n - 1) / 2) * (hib ? 11 : 7.5) + (rnd() - 0.5) * 2);
+    const h = (big ? 21 : 17) + ((i * 7) % 5) + (i === Math.floor(n / 2) ? 3 : 0);
+    const topX = R(x0 + (rnd() - 0.5) * 4);
     for (let y = 0; y <= h; y++) {
-      const u = y / h, x = x0 + (topX - x0) * u * u + Math.sin(u * 3 + i) * 0.7;
+      const u = y / h, x = x0 + (topX - x0) * u * u + Math.sin(u * 3 + i) * 0.6;
       dot(px, y % 5 === 0 ? lcs[3] : u > 0.5 ? lcs[2] : lcs[1], x, FAY - 1 - y, 1, 1);
-      dot(px, lcs[0], x + 1, FAY - 1 - y, 1, 1);
+      if (y < h * 0.8) dot(px, lcs[0], x + 1, FAY - 1 - y, 1, 1);
     }
-    // 茎葉
     const nl = big ? 4 : 3;
     for (let k = 0; k < nl; k++) {
-      const u = (k + 1) / (nl + 1.2), yy = FAY - 1 - u * h, xx = x0 + (topX - x0) * u * u, side = k % 2 ? 1 : -1;
-      leaf(px, k % 2 ? lcs[3] : lcs[2], xx, yy, side * (hib ? 7 : 6), -2 - k % 2);
+      const u = (k + 0.8) / (nl + 1.2), yy = FAY - 1 - u * h, xx = x0 + (topX - x0) * u * u, side = (k + i) % 2 ? 1 : -1;
+      leaf(px, k % 2 ? lcs[3] : lcs[2], xx, yy, side * (hib ? 7 : 5), -2 - k % 2);
     }
-    const hy = FAY - 1 - h - 3;
-    if (bloom) bloomHead(px, s, topX, hy, i);
-    else { px.poly(lcs[3], [[topX - 1, hy + 2], [topX, hy - 2], [topX + 1.5, hy + 2]]); dot(px, lcs[1], topX + 1, hy, 1, 2); }
+    heads.push({ x: topX, y: FAY - 1 - h - 3, i });
+  }
+  heads.sort((a, b) => a.y - b.y);                      // 高い(奥)ものから描き、手前の花を上に重ねる
+  for (const hd of heads) {
+    if (bloom) bloomHead(px, s, hd.x, hd.y, hd.i);
+    else { px.poly(lcs[3], [[hd.x - 1, hd.y + 2], [hd.x, hd.y - 2], [hd.x + 1.5, hd.y + 2]]); dot(px, lcs[1], hd.x + 1, hd.y, 1, 2); }
   }
 }
 
 /* ───────── ラベンダー / ハギ ───────── */
 function drawHagi(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
   const [c0, c1, lc] = s.c;
-  groundShadow(px, FAX, 22, 2);
-  for (let i = 0; i < 9; i++) {
-    const dir = i % 2 ? 1 : -1, x0 = FAX + (i - 4) * 2.4;
-    const reach = 12 + (i % 3) * 6, h = 22 + (i % 4) * 4;
+  groundShadow(px, FAX, 24, 2);
+  const lcs = ramp(sh(lc, -0.05));
+  mass(px, FAX, FAY - 6, 12, 6, lcs, { seed: 9, tone: -0.12, jag: 0.34 });
+  // 弓なりに垂れる枝を後ろ (高い) から手前へ
+  const N = 13;
+  for (let n = 0; n < N; n++) {
+    const i = (n * 5) % N;
+    const dir = i % 2 ? 1 : -1, x0 = FAX + (i - 6) * 1.4;
+    const reach = 9 + (i % 4) * 5, h = 18 + (i % 5) * 4;
     const pts: [number, number][] = [];
-    for (let k = 0; k <= 22; k++) { const u = k / 22; pts.push([x0 + dir * reach * Math.pow(u, 1.5) * (0.55 + u * 0.45), FAY - 1 - h * Math.sin(u * Math.PI * 0.62) + Math.pow(u, 3) * 9]); }
-    for (let k = 0; k < pts.length; k++) dot(px, k % 4 === 0 ? sh(lc, 0.14) : sh(lc, -0.22), pts[k][0], pts[k][1], 1, 1);
-    for (let k = 2; k < pts.length; k += 2) {
+    for (let k = 0; k <= 26; k++) { const u = k / 26; pts.push([x0 + dir * reach * Math.pow(u, 1.4) * (0.5 + u * 0.5), FAY - 4 - h * Math.sin(u * Math.PI * 0.6) + Math.pow(u, 3) * 10]); }
+    for (let k = 0; k < pts.length; k++) dot(px, k % 3 === 0 ? sh(lc, 0.1) : sh(lc, -0.3), pts[k][0], pts[k][1], 1, 1);
+    for (let k = 1; k < pts.length; k++) {
       const [x, y] = pts[k];
-      leaf(px, k % 4 === 2 ? sh(lc, 0.1) : sh(lc, -0.1), x, y, dir * 3, 1.5); leaf(px, sh(lc, 0.2), x, y, -dir * 2, -2);
-      if (bloom && k > 3) {
-        dot(px, c0, x + dir, y - 2, 2, 2); dot(px, sh(c0, 0.25), x + dir, y - 2, 1, 1); dot(px, sh(c0, -0.3), x + dir + 1, y - 1, 1, 1);
-        dot(px, c1, x - dir, y + 1, 2, 2); dot(px, sh(c1, 0.3), x - dir, y + 1, 1, 1);
+      if (k % 2 === 1) {
+        const lcol = (k + i) % 3 === 0 ? sh(lc, 0.2) : (k + i) % 3 === 1 ? sh(lc, 0.02) : sh(lc, -0.16);
+        leaf(px, lcol, x, y, dir * 2, 2); leaf(px, lcol, x, y, -dir * 2, -1);
+      }
+      if (bloom && k > 4) {
+        const cc = (k + i) % 2 ? c0 : c1;
+        dot(px, cc, x + dir, y - 1, 2, 2); dot(px, sh(cc, 0.3), x + dir, y - 1, 1, 1); dot(px, sh(c0, -0.35), x + dir + 1, y, 1, 1);
+        if (k % 3 === 0) { dot(px, c0, x - dir * 2, y + 1, 2, 1); dot(px, sh(c1, 0.2), x - dir * 2, y + 1, 1, 1); }
       }
     }
   }
@@ -539,23 +548,24 @@ function drawField(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
     }
     return;
   }
-  // 菜の花・そば: 一面に茎と葉がしげり、その先に小さな花がびっしり
-  px.g.globalAlpha = 0.4; dot(px, '#2a1c10', FAX - 33, FAY - 1, 66, 2); px.g.globalAlpha = 1;
-  const lcs = [sh(lc, -0.4), sh(lc, -0.2), lc, sh(lc, 0.2)];
+  // 菜の花・そば: 葉の茂みの上に、小さな花が絨毯のように一面に咲く (棒の並びにならないよう、房で塗る)
+  px.g.globalAlpha = 0.4; dot(px, '#2a1c10', FAX - 34, FAY - 1, 68, 2); px.g.globalAlpha = 1;
+  const lcs = [sh(lc, -0.42), sh(lc, -0.22), sh(lc, -0.04), sh(lc, 0.16), sh(lc, 0.32)];
   for (let r = 4; r >= 0; r--) {                      // 奥から手前へ
-    const y = FAY - 1 - r * 3, dens = 30 - r * 2, scale = 1 - r * 0.07;
-    mass(px, FAX, y - 2, 33 - r, 3, lcs, { seed: 90 + r, tone: -0.1 + (4 - r) * 0.04, jag: 0.35 });
-    for (let k = 0; k < dens; k++) {
-      const x = R(FAX - 32 + (k + rnd() * 0.9) * (64 / dens));
-      const h = R(((rape ? 10 : 8.4) + rnd() * 5) * scale);
-      for (let j = 0; j < h; j++) dot(px, j % 3 === 0 ? lcs[3] : lcs[1], x, y - j, 1, 1);
-      if (bloom) {
-        const hy = y - h - 1;
-        if (rape) { dot(px, c0, x - 1, hy, 3, 2); dot(px, c1, x - 1, hy - 1, 2, 1); dot(px, sh(c0, -0.3), x + 1, hy + 1, 1, 1); if (k % 3 === 0) dot(px, c0, x + 1, hy - 2, 2, 2); }
-        else { dot(px, c0, x - 1, hy - 1, 3, 2); dot(px, c1, x - 1, hy - 1, 1, 1); dot(px, '#e8a0a0', x + 1, hy + 1, 1, 1); if (k % 3 === 0) dot(px, c0, x - 2, hy + 1, 2, 2); }
+    const y = FAY - 3 - r * 3.4, w = 34 - r * 1.5, hh = 5.2 - r * 0.3;
+    for (let m = -2; m <= 2; m++) mass(px, FAX + m * (w * 0.4), y, w * 0.34, hh, lcs, { seed: 70 + r * 5 + m, tone: -0.08 + (4 - r) * 0.04, jag: 0.4 });
+    if (bloom) {
+      const hh2 = Math.round(hh * 0.8);
+      for (let k = 0; k < 70 - r * 6; k++) {
+        const x = FAX + (rnd() * 2 - 1) * (w + 1), y2 = y - hh2 * 0.6 - rnd() * hh2 * 1.1;
+        const lit = rnd();
+        const cc = lit > 0.62 ? c1 : lit > 0.18 ? c0 : sh(c0, -0.22);
+        dot(px, cc, x, y2, rnd() > 0.45 ? 2 : 1, 1);
+        if (rnd() > 0.7) dot(px, cc, x + 1, y2 - 1, 1, 1);
       }
     }
   }
+  void rape;
 }
 
 /* ───────── 公開 API ───────── */

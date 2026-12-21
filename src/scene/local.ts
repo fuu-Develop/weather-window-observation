@@ -61,7 +61,7 @@ export class LocalCreature extends Creature {
       case 'bird': this.x = 150; this.y = 141; this.lo = 100; this.hi = 176; break;
       case 'wader': this.x = 150; this.y = 180; this.lo = 100; this.hi = 184; break;
       case 'walker': this.x = 140; this.y = 175; this.lo = 100; this.hi = 186; break;
-      case 'shade': this.x = 208; this.y = 177; break;
+      case 'shade': this.x = 258; this.y = 177; break;
       case 'seabird': this.x = 30 + Math.random() * 200; this.y = 50; this.dir = Math.random() < 0.5 ? 1 : -1; break;
     }
   }
@@ -103,8 +103,8 @@ export class LocalCreature extends Creature {
     g.globalAlpha = a * (this.tpl === 'shade' ? 0.9 : 1);
     if (this.tpl === 'shade') {
       const gl = f.sky.night * 0.5 + 0.35;
-      g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.12 * a * gl;
-      g.fillStyle = '#7fe0c8'; g.beginPath(); g.ellipse(this.x, y - 9, 11, 15, 0, 0, Math.PI * 2); g.fill(); g.restore();
+      g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.34 * a * gl;
+      g.translate(this.x, y - 9); g.scale(11, 15); const rg = g.createRadialGradient(0, 0, 0, 0, 0, 1); rg.addColorStop(0, '#7fe0c8'); rg.addColorStop(1, 'rgba(127,224,200,0)'); g.fillStyle = rg; g.beginPath(); g.arc(0, 0, 1, 0, Math.PI * 2); g.fill(); g.restore();
       g.globalAlpha = a * 0.9;
     }
     const b = this.box;

@@ -120,7 +120,7 @@ function wader(px: Px, mid: () => void, s: CreatureSpec, p: Pose) {
   const legC = has(f, 'redlegs') || rail ? '#d8362a' : egret ? '#2a2a2a' : hook ? '#3a3a3a' : crane ? '#2c2c2c' : swan ? '#2c2c2c' : short ? '#d8a070' : '#6a5a50';
   const step = p.moving ? Math.round(Math.sin(p.t * 6)) : 0;
   const bcy = -L - 4, bcx = 0;
-  const brx = swan ? 8 : short ? 4.6 : rail ? 5 : hook ? 5.6 : crane ? 6.6 : 5.8, bry = swan ? 4.6 : short ? 3.4 : rail ? 3.6 : hook ? 3.8 : 3.8;
+  const brx = swan ? 8 : short ? 5.4 : rail ? 5 : hook ? 5.6 : crane ? 6.6 : 5.8, bry = swan ? 4.6 : short ? 3.8 : rail ? 3.6 : hook ? 3.8 : 3.8;
   const bodyM = inEll(bcx, bcy, brx, bry);
 
   // 後ろの足 (体の後ろ) は輪郭後に描く
@@ -170,7 +170,7 @@ function wader(px: Px, mid: () => void, s: CreatureSpec, p: Pose) {
   }
   const hd = pts[pts.length - 1];
   const hx = hd[0] + 1, hy = hd[1];
-  const hr = short ? 3.0 : swan ? 2.6 : hook ? 2.4 : 2.5;
+  const hr = short ? 2.3 : swan ? 2.6 : hook ? 2.4 : 2.5;
   shaded(px, crane ? '#f4f0e8' : hook ? '#2e3036' : c0, hx, hy, hr, hr - 0.2, { hi: true });
   if (has(f, 'redface')) { dot(px, c2, Math.round(hx - 0.5), Math.round(hy - 1), 3, 2); dot(px, sh(c2, -0.2), Math.round(hx), Math.round(hy + 0), 2, 1); }
   if (crane) { dot(px, c3, Math.round(hx - 1), Math.round(hy - 3), 3, 1); dot(px, sh(c3, -0.2), Math.round(hx), Math.round(hy - 2), 2, 1); }
@@ -255,22 +255,23 @@ function flyer(px: Px, mid: () => void, s: CreatureSpec, p: Pose) {
 /* ═════════════════ かっぱの影 ═════════════════ */
 function shade(px: Px, mid: () => void, s: CreatureSpec, p: Pose) {
   const [c0, c1, c2, c3] = s.c;
-  // 夕暮れの川辺にぼんやり立つ影: 暗い緑青の体に、明るい縁取り
-  const rim = c1;
-  shaded(px, c0, 0, -7, 4.8, 6.4, { dark: -0.35 });                       // 胴 (甲羅)
-  shaded(px, sh(c0, -0.15), 1, -6, 3.2, 4.2, { dark: -0.25 });
-  px.poly(sh(c0, -0.4), [[-4, -8], [-6, -5.5], [-4.2, -3.4]]);              // 腕
-  px.poly(sh(c0, -0.3), [[4, -9], [6.4, -7], [4.6, -5]]);
-  dot(px, sh(c0, -0.2), -3, -2, 2, 2); dot(px, sh(c0, -0.2), 2, -2, 2, 2);
-  dot(px, sh(c0, -0.4), -4, -1, 3, 1); dot(px, sh(c0, -0.4), 1, -1, 3, 1);
-  shaded(px, c0, 1, -14.4, 3.6, 3.2, { dark: -0.3 });                     // 頭
-  dot(px, c2, -1, -18, 4, 1); dot(px, sh(rim, 0.1), 0, -18, 2, 1);          // 皿
-  dot(px, sh(c0, 0.15), 4, -13, 3, 1); dot(px, sh(c0, 0.0), 4, -12, 2, 1);    // くちばし
-  for (let y = -12; y < -2; y += 3) dot(px, sh(c0, 0.3), -3, y, 1, 1);        // 甲羅の模様
+  // 夕暮れの川辺にぼんやり立つ影。暗い草むらでも読めるよう、体を明るめの青緑にして、光側にリムライトを入れる
+  const body = sh(c0, 0.34);
+  shaded(px, body, 0, -7, 5, 6.6, { dark: -0.3, hi: true });                 // 胴 (甲羅)
+  shaded(px, sh(body, -0.15), 1, -6, 3.2, 4.2, { dark: -0.25 });
+  for (let y = -11; y < -2; y += 3) for (let x = -2; x <= 3; x += 2) dot(px, sh(body, 0.22), x + (y % 2 ? 1 : 0), y, 1, 1);   // 甲羅の模様
+  px.poly(sh(body, -0.12), [[-4, -9], [-7, -6], [-4.6, -3.4]]);              // 腕
+  px.poly(sh(body, -0.2), [[4, -10], [7, -7.4], [4.6, -5]]);
+  dot(px, sh(body, -0.2), -3, -2, 2, 2); dot(px, sh(body, -0.2), 2, -2, 2, 2);
+  dot(px, sh(body, -0.35), -4, -1, 3, 1); dot(px, sh(body, -0.35), 1, -1, 3, 1);
+  shaded(px, body, 1, -14.6, 3.8, 3.4, { dark: -0.3, hi: true });            // 頭
+  dot(px, sh(c1, -0.1), -1, -18, 4, 1); dot(px, sh(c1, 0.2), 0, -19, 2, 1);   // 皿
+  dot(px, sh(body, 0.1), 4, -14, 3, 1); dot(px, sh(body, -0.1), 4, -13, 2, 1);  // くちばし
   mid();
   const blink = Math.sin(p.t * 1.7) > 0.93 ? 0 : 1;
-  if (blink) { dot(px, c3, 1, -15, 1, 1); dot(px, c3, 3, -15, 1, 1); }
-  dot(px, sh(rim, -0.2), -4, -9, 1, 1);
+  if (blink) { dot(px, c3, 0, -15, 2, 2); dot(px, c3, 3, -15, 2, 2); dot(px, '#ffffff', 0, -15, 1, 1); dot(px, '#ffffff', 3, -15, 1, 1); }
+  for (let y = -12; y < -3; y++) dot(px, sh(c1, -0.1), -5, y, 1, 1);           // 左側のリムライト
+  void c2;
 }
 
 /* ═════════════════ 公開 API ═════════════════ */
