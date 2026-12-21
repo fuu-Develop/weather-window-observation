@@ -177,7 +177,7 @@ async function takeSnapshot() {
     showSnapshot(blob, info, () => { snapBusy = false; });
   } catch (e) {
     console.warn('snapshot failed', e);
-    hud.toast('画像を作れませんでした');
+    hud.toast(`画像を作れませんでした (${(e as Error)?.message ?? e})`);
     snapBusy = false;
   }
 }

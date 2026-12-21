@@ -1,6 +1,9 @@
 /** 「いまの窓」をポラロイド風の1枚画像にして保存・共有する */
 /** スマホ・タブレットか: UA のモバイル判定、または主な入力が指 (pointer: coarse) でホバー不可のタッチ端末 */
 function isMobileDevice(): boolean {
+  try { return detectMobile(); } catch { return false; }
+}
+function detectMobile(): boolean {
   const ua = navigator.userAgent || '';
   if (/Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(ua)) return true;
   // iPadOS は Macintosh を名乗るので、タッチ点数で見分ける
@@ -80,8 +83,20 @@ export function showSnapshot(blob: Blob, info: SnapInfo, onClose: () => void) {
   document.addEventListener('keydown', onKey);
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
   wrap.querySelector('.snap-close')!.addEventListener('click', close);
-  wrap.querySelector('.snap-save')?.addEventListener('click', () => {
-    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  wrap.querySelector('.snap-save')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const done = () => { const t = btn.textContent; btn.textContent = '保存しました ✓'; setTimeout(() => { btn.textContent = t; }, 2200); };
+    // PC: 対応ブラウザ (Edge / Chrome) では「名前を付けて保存」ダイアログを出す。使えなければ通常のダウンロード
+    const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<{ createWritable(): Promise<{ write(b: Blob): Promise<void>; close(): Promise<void> }> }> }).showSaveFilePicker;
+    if (picker) {
+      try {
+        const h = await picker({ suggestedName: name, types: [{ description: 'PNG 画像', accept: { 'image/png': ['.png'] } }] });
+        const w = await h.createWritable(); await w.write(blob); await w.close(); done(); return;
+      } catch (err) {
+        if ((err as DOMException)?.name === 'AbortError') return;   // ダイアログをキャンセル
+      }
+    }
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); done();
   });
   wrap.querySelector('.snap-share')?.addEventListener('click', async () => {
     try { await navigator.share({ files: [file], title: 'ここだけの窓', text: `${info.place} ${info.weather} — ここだけの窓` }); } catch { /* キャンセル */ }
