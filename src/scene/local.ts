@@ -4,7 +4,7 @@ import { SpeciesId } from '../data/species';
 import { Prefecture, LandmarkSpec, LocalPart } from '../data/prefectureData';
 import type { Pose } from '../gfx/localart';
 import { landmarkBox } from '../gfx/landmarkRender';
-import { creatureBox, renderCreature } from '../gfx/creatureRender';
+import { creatureBox, renderCreature, FAR_K } from '../gfx/creatureRender';
 import { bakePlant, plantBox, FW, FH, FAX, FAY, PlantArt } from '../gfx/flora';
 import { gradeLight, lightKey, Light } from '../gfx/grade';
 import { clamp } from '../util';
@@ -49,13 +49,14 @@ export class LocalCreature extends Creature {
   local: { code: number; part: LocalPart };
   x = 0; y = 0; dir: 1 | -1 = 1; moving = false; until = 2; vx = 0; act = -10; lo = 104; hi = 184;
   private tpl;
-  private box;
+  private box: { w: number; h: number };
   constructor(public pref: Prefecture) {
     super();
     this.local = { code: pref.code, part: 'creature' };
     const s = pref.creature;
     this.tpl = s.tpl;
     this.box = creatureBox(s);
+    if (s.tpl === 'bird') this.box = { w: this.box.w * FAR_K, h: this.box.h * FAR_K };
     switch (s.tpl) {
       case 'bird': this.x = 150; this.y = 141; this.lo = 100; this.hi = 176; break;
       case 'wader': this.x = 150; this.y = 180; this.lo = 100; this.hi = 184; break;
@@ -95,7 +96,7 @@ export class LocalCreature extends Creature {
     const { g, t } = f;
     const a = clamp(this.presence * 1.5, 0, 1);
     let y = this.y;
-    const hopT = this.tpl === 'bird' && this.moving ? Math.abs(Math.sin((t - (this.until - 0.25)) * 12)) * 4 : 0;
+    const hopT = this.tpl === 'bird' && this.moving ? Math.round(Math.abs(Math.sin((t - (this.until - 0.25)) * 12)) * 3) : 0;
     y -= hopT;
     const actK = clamp(1 - (t - this.act) / 0.7, 0, 1);
     const pose: Pose = { dir: this.dir, t, moving: this.moving || this.tpl === 'seabird', act: Math.sin(actK * Math.PI) };
@@ -115,7 +116,7 @@ export class LocalCreature extends Creature {
     w.setTransform(1, 0, 0, 1, 0, 0); w.clearRect(0, 0, wc.width, wc.height);
     w.setTransform(S, 0, 0, S, 0, 0);
     w.imageSmoothingEnabled = false;
-    renderCreature(w, (h) => f.ot.c(h), sp, WAX, flying ? WAY - 24 : WAY, pose);
+    renderCreature(w, (h) => f.ot.c(h), sp, WAX, flying ? WAY - 24 : WAY, pose, this.tpl === 'bird' ? FAR_K : 1);
     gradeLight(w, WCW, WCH, lightOf(f));
     // 接地の影 (空を飛ぶものは落とさない)。太陽の反対側へ少しのびる
     if (!flying && this.tpl !== 'shade') {
@@ -124,7 +125,7 @@ export class LocalCreature extends Creature {
       g.fillStyle = 'rgb(24,34,52)';
       g.beginPath(); g.ellipse(this.x + sd * b.w * len * 0.35, y + 0.4, b.w * (0.3 + len * 0.35), 1.7, 0, 0, Math.PI * 2); g.fill(); g.restore();
     }
-    g.drawImage(wc, this.x - WAX, yy - (flying ? WAY - 24 : WAY), WCW, WCH);
+    g.drawImage(wc, Math.round(this.x * 2) / 2 - WAX, Math.round(yy * 2) / 2 - (flying ? WAY - 24 : WAY), WCW, WCH);
     g.globalAlpha = 1;
     this.rects = [{ x: this.x - b.w / 2, y: y - b.h + (flying ? b.h / 2 : 0), w: b.w, h: b.h }];
   }
@@ -171,14 +172,26 @@ export class LocalPlant extends Creature {
       this.art = bakePlant(s, (h) => T.c(h), bloom, this.pref.code);
       if (!pot) { const w = this.art.cv.getContext('2d')!; gradeLight(w, FW, FH, lightOf(f)); }
     }
-    // 風にゆれる: 根元を支点に上へいくほど横へずらす (傾き)
+    // 落ち影 (太陽の反対側へのびる。鉢植えは室内なので薄く)
+    if (!pot) {
+      const sd = f.sky.dawn ? 1 : -1, len = clamp(1 - f.sky.elev, 0.3, 1);
+      g.save(); g.globalAlpha = a * (0.16 + 0.12 * clamp(f.sky.daylight, 0, 1) * (1 - f.vis.gray * 0.6));
+      g.fillStyle = 'rgb(24,34,52)';
+      g.beginPath(); g.ellipse(this.x + sd * b.w * len * 0.3, this.base + 1.2, b.w * (0.34 + len * 0.22), 2.2, 0, 0, Math.PI * 2); g.fill(); g.restore();
+    }
+    // 風にゆれる: 根元を支点に上の行ほど横へずらす。1 デバイスpx (=0.5ドット) 単位の帯ずらしで、ドットのまま揺れる
     const sway = Math.sin(t * 1.5 + this.pref.code) * 0.5 + f.vis.wind * 0.9 * Math.sin(t * 2.3 + 1.3) + f.vis.wind * 0.5;
-    const kx = (sway * 0.012) * (pot ? 0.7 : 1);
+    const lean = sway * 0.5 * (pot ? 0.6 : 1);
+    const cv = this.art.cv, rows = cv.height, BAND = 3;
+    const ox = this.x - FAX, oy = this.base - FAY;
     g.save();
-    g.translate(this.x, this.base);
-    g.transform(1, 0, kx * 4, 1, 0, 0);
-    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-    g.drawImage(this.art.cv, -FAX, -FAY, FW, FH);
+    g.imageSmoothingEnabled = false;
+    for (let r = 0; r < rows; r += BAND) {
+      const hgt = Math.min(BAND, rows - r);
+      const h = clamp((FAY * S - (r + hgt / 2)) / (FAY * S), 0, 1);
+      const off = Math.round(lean * h * h * 2 * S) / S;
+      g.drawImage(cv, 0, r, cv.width, hgt, Math.round(ox * 2) / 2 + off, oy + r / S, FW, hgt / S);
+    }
     g.restore();
     g.globalAlpha = 1;
     this.rects = [{ x: this.x - b.w / 2, y: this.base - b.h, w: b.w, h: b.h }];

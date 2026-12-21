@@ -17,27 +17,29 @@ export const sh = (h: string, t: number) => {
   return v;
 };
 
-const Q = 2;                        // 1 論理ユニット = 2 マス
-const q = (v: number) => Math.round(v * Q) / Q;
 
 export class Px {
-  constructor(public g: Ctx, public col: Col) {}
+  /** Q = 1 論理px あたりのマス数。2: ハーフドット (大きな景色), 1: 手前のスズメや桜と同じ 1px = 1ドット */
+  constructor(public g: Ctx, public col: Col, public Q = 2) {}
+  q(v: number) { return Math.round(v * this.Q) / this.Q; }
 
   rect(c: string, x: number, y: number, w = 0.5, h = 0.5) {
     const g = this.g;
     g.fillStyle = this.col(c);
-    const x0 = q(x), y0 = q(y);
-    g.fillRect(x0, y0, Math.max(0.5, q(x + w) - x0), Math.max(0.5, q(y + h) - y0));
+    const x0 = this.q(x), y0 = this.q(y), m = 1 / this.Q;
+    g.fillRect(x0, y0, Math.max(m, this.q(x + w) - x0), Math.max(m, this.q(y + h) - y0));
   }
 
   /** 横ひと筋 [xa, xb) を y 行に */
   private span(xa: number, xb: number, y: number) {
+    const Q = this.Q;
     const a = Math.round(xa * Q) / Q, b = Math.round(xb * Q) / Q;
-    if (b > a) this.g.fillRect(a, y, b - a, 0.5);
+    if (b > a) this.g.fillRect(a, y, b - a, 1 / Q);
   }
 
   /** 楕円 (スキャンライン)。fill 色は set() 済みで呼ぶ */
   private ellSpans(cx: number, cy: number, rx: number, ry: number, fn: (xa: number, xb: number, y: number) => void) {
+    const Q = this.Q;
     const y0 = Math.floor((cy - ry) * Q), y1 = Math.ceil((cy + ry) * Q);
     for (let iy = y0; iy < y1; iy++) {
       const y = (iy + 0.5) / Q;
@@ -71,6 +73,7 @@ export class Px {
   /** 楕円 A (外側) と楕円 B の交差を c で塗る */
   private clipEll(c: string, ax: number, ay: number, arx: number, ary: number, bx: number, by: number, brx: number, bry: number) {
     this.g.fillStyle = this.col(c);
+    const Q = this.Q;
     const y0 = Math.floor(Math.max(ay - ary, by - bry) * Q), y1 = Math.ceil(Math.min(ay + ary, by + bry) * Q);
     for (let iy = y0; iy < y1; iy++) {
       const y = (iy + 0.5) / Q;
@@ -91,6 +94,7 @@ export class Px {
   private polySpans(pts: [number, number][], fn: (xa: number, xb: number, y: number) => void) {
     let miny = Infinity, maxy = -Infinity;
     for (const p of pts) { miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]); }
+    const Q = this.Q;
     const y0 = Math.floor(miny * Q), y1 = Math.ceil(maxy * Q);
     const n = pts.length;
     const xs: number[] = [];
@@ -143,12 +147,11 @@ export class Px {
   /** 太さのある直線 (ハーフドット単位) */
   line(c: string, x0: number, y0: number, x1: number, y1: number, w = 0.5) {
     this.g.fillStyle = this.col(c);
-    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * Q;
-    const steps = Math.max(1, Math.ceil(n));
+    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * this.Q;
+    const steps = Math.max(1, Math.ceil(n)), ww = Math.max(w, 1 / this.Q);
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
-      const x = q(x0 + (x1 - x0) * t - w / 2), y = q(y0 + (y1 - y0) * t - w / 2);
-      this.g.fillRect(x, y, w, w);
+      this.g.fillRect(this.q(x0 + (x1 - x0) * t - ww / 2), this.q(y0 + (y1 - y0) * t - ww / 2), ww, ww);
     }
   }
 
@@ -156,12 +159,12 @@ export class Px {
   curve(c: string, x0: number, y0: number, cx: number, cy: number, x1: number, y1: number, w = 0.5, w1 = w) {
     this.g.fillStyle = this.col(c);
     const len = Math.hypot(cx - x0, cy - y0) + Math.hypot(x1 - cx, y1 - cy);
-    const steps = Math.max(2, Math.ceil(len * Q * 1.4));
+    const steps = Math.max(2, Math.ceil(len * this.Q * 1.4));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps, u = 1 - t;
       const x = u * u * x0 + 2 * u * t * cx + t * t * x1, y = u * u * y0 + 2 * u * t * cy + t * t * y1;
-      const ww = w + (w1 - w) * t;
-      this.g.fillRect(q(x - ww / 2), q(y - ww / 2), ww, ww);
+      const ww = Math.max(1 / this.Q, w + (w1 - w) * t);
+      this.g.fillRect(this.q(x - ww / 2), this.q(y - ww / 2), ww, ww);
     }
   }
 }

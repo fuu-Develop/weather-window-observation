@@ -1,206 +1,308 @@
 /**
- * ご当地の植物 (高精細ドット絵)。樹形・葉・花のつき方を種ごとに描き分ける。
- * 1 度だけ S 倍密度のキャンバスに焼き、風のゆれは呼び出し側が傾けて表現する。
+ * ご当地の植物 (1 ドット = 論理 1px のドット絵)。
+ * 窓の外の桜の木・庭の植え込みと同じ描き方:
+ *   ・葉は「房 (クラスター)」ごとに 5 階調の明暗をつけて 1 ドットずつ塗る (ぼかした丸ではなく、葉の塊の重なり)
+ *   ・幹は樹皮の筋と根張り、枝は光側のハイライト/影側の暗部つき
+ *   ・花は花びらの 1 ドット単位の塊。接地部には必ず落ち影を焼き込む
+ * 1x のキャンバスに描いてから Scale2x (EPX) で 2x にする。拡大縮小はしない。
  */
-import { Px, Ctx, Col, sh, thickLine } from './px';
+import { Px, Col, sh } from './px';
+import { dot, dline, shaded } from './dot';
 import { PlantSpec } from '../data/prefectureData';
-import { mulberry32 } from '../util';
-import { S } from './hires';
+import { mulberry32, hash2 } from '../util';
+import { scale2x } from './hires';
 
-export const FW = 76, FH = 64, FAX = 38, FAY = 59;
+export const FW = 76, FH = 64, FAX = 38, FAY = 58;
 
 type Rnd = () => number;
 const has = (f: string[] | undefined, k: string) => !!f && f.includes(k);
+const R = Math.round;
 
-/* ───────── 共通部品 ───────── */
+/* ───────── 部品 ───────── */
 
-/** 点描の葉・花 (光は左上) */
-function speckle(px: Px, rnd: Rnd, cx: number, cy: number, rx: number, ry: number, n: number, cs: string[], sz = 0.5) {
-  for (let k = 0; k < n; k++) {
-    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd());
-    const x = cx + Math.cos(a) * r * rx, y = cy + Math.sin(a) * r * ry;
-    const lightness = (-Math.cos(a) * 0.5 - Math.sin(a) * 0.6) * r;      // 左上ほど明るい
-    const ci = Math.max(0, Math.min(cs.length - 1, Math.floor((lightness * 0.8 + 0.5 + (rnd() - 0.5) * 0.5) * cs.length)));
-    px.rect(cs[ci], x, y, sz, sz);
-  }
-}
-
-/** 房状の樹冠: 暗い土台 → 後ろの房 → 前の房 (それぞれ 4 階調で立体に) */
-function crown(px: Px, rnd: Rnd, cx: number, cy: number, rx: number, ry: number, n: number, r: number, c: string, o: { flat?: number } = {}) {
-  px.ell(sh(c, -0.34), cx, cy + 0.6, rx, ry);
-  const pts: [number, number, number][] = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + rnd() * 0.6, rr = 0.55 + rnd() * 0.4;
-    pts.push([cx + Math.cos(a) * rx * rr, cy + Math.sin(a) * ry * rr * (o.flat ?? 1), r * (0.8 + rnd() * 0.5)]);
-  }
-  pts.push([cx, cy - ry * 0.1, r * 1.25]);
-  pts.sort((a, b) => (b[1] - a[1]) + (b[0] - a[0]) * 0.2);                 // 右下 → 左上の順に
-  for (const [x, y, rad] of pts) px.blob(c, x, y, rad, rad * 0.85, { dark: -0.28, light: 0.18 });
-}
-
-function trunk(px: Px, c: string, x: number, h: number, w0: number, w1: number, lean = 0) {
-  const top = FAY - h;
-  px.poly(c, [[x - w0 / 2, FAY], [x + w0 / 2, FAY], [x + lean + w1 / 2, top], [x + lean - w1 / 2, top]]);
-  px.poly(sh(c, 0.22), [[x - w0 / 2, FAY], [x - w0 / 2 + 0.5, FAY], [x + lean - w1 / 2 + 0.5, top], [x + lean - w1 / 2, top]]);
-  px.poly(sh(c, -0.34), [[x + w0 / 2 - 1, FAY], [x + w0 / 2, FAY], [x + lean + w1 / 2, top], [x + lean + w1 / 2 - 1, top]]);
-  // 根元の張り
-  px.poly(c, [[x - w0 / 2 - 1.4, FAY], [x - w0 / 2, FAY - 2], [x + w0 / 2, FAY - 2], [x + w0 / 2 + 1.4, FAY]]);
-}
-const branch = (px: Px, c: string, x0: number, y0: number, x1: number, y1: number, w0 = 1.4, w1 = 0.6) => thickLine(px, c, x0, y0, x1, y1, w0, w1);
-function shadow(px: Px, w: number) { px.g.globalAlpha = 0.28; px.ell('#1a2410', FAX + 1, FAY + 0.6, w, w * 0.14); px.g.globalAlpha = 1; }
-
-/** 花の頭を (ox,oy) を中心に k 倍に拡大して描くための Px の写し */
-function scalePx(px: Px, ox: number, oy: number, k: number): Px {
-  const X = (v: number) => ox + (v - ox) * k, Y = (v: number) => oy + (v - oy) * k;
-  const P = (pts: [number, number][]) => pts.map(([a, b]) => [X(a), Y(b)] as [number, number]);
-  return {
-    g: px.g,
-    rect: (c: string, x: number, y: number, w = 0.5, h = 0.5) => px.rect(c, X(x), Y(y), w * k, h * k),
-    ell: (c: string, x: number, y: number, rx: number, ry = rx) => px.ell(c, X(x), Y(y), rx * k, ry * k),
-    blob: (c: string, x: number, y: number, rx: number, ry: number, o?: object) => px.blob(c, X(x), Y(y), rx * k, ry * k, o),
-    poly: (c: string, pts: [number, number][]) => px.poly(c, P(pts)),
-    line: (c: string, x0: number, y0: number, x1: number, y1: number, w = 0.5) => px.line(c, X(x0), Y(y0), X(x1), Y(y1), Math.max(0.5, w * k)),
-    curve: (c: string, x0: number, y0: number, cx: number, cy: number, x1: number, y1: number, w = 0.5, w1 = w) => px.curve(c, X(x0), Y(y0), X(cx), Y(cy), X(x1), Y(y1), Math.max(0.5, w * k), Math.max(0.5, w1 * k)),
-  } as unknown as Px;
-}
-const HEAD_K: Record<string, number> = { lily: 1.35, tulip: 1.35, bell: 1.4, trumpet: 1.3, iris: 1.2, daisy: 1.25, spider: 1.1, thistle: 1.2, bud: 1.25, pea: 1.3, peony: 1.1, rose: 1.15, hibiscus: 1.0 };
-
-/* ───────── 花の形 ───────── */
-function bloomHead(px: Px, s: PlantSpec, x: number, y: number, rnd: Rnd, i: number) {
-  const [c0, c1] = s.c, f = s.f;
-  const P = (c: string, pts: [number, number][]) => px.poly(c, pts.map(([a, b]) => [x + a, y + b] as [number, number]));
-  if (has(f, 'lily')) {                       // ヤマユリ: 反り返る 6 枚の大きな花びらと斑点
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * Math.PI * 2 + 0.2, ca = Math.cos(a), sa = Math.sin(a) * 0.78, L = 5.6;
-      px.poly(k % 2 ? c0 : sh(c0, -0.06), [[x + ca * 0.6, y + sa * 0.6 - 0.4], [x + ca * L * 0.55 - sa * 1.6, y + sa * L * 0.55 + ca * 0.8], [x + ca * L, y + sa * L], [x + ca * L * 0.55 + sa * 1.6, y + sa * L * 0.55 - ca * 0.8]]);
-      px.line('#e8c850', x, y, x + ca * L * 0.65, y + sa * L * 0.65, 0.5);                 // 中央の黄すじ
-      for (let m = 0; m < 3; m++) px.rect('#a8402e', x + ca * (2.2 + m * 0.9) + ((m + k) % 2) * 0.4, y + sa * (2.2 + m * 0.9), 0.5, 0.5);
+/** 葉の房 (庭の桜の木と同じ: ぎざぎざの縁・房ごとの明暗・左上からの光) */
+interface MassOpt { seed: number; tone?: number; dens?: number; accent?: string[]; rate?: number; jag?: number }
+function mass(px: Px, cx: number, cy: number, rx: number, ry: number, cols: string[], o: MassOpt) {
+  const g = px.g;
+  const seed = o.seed | 0, jag = o.jag ?? 0.26, tone = o.tone ?? 0;
+  const RX = Math.ceil(rx) + 1, RY = Math.ceil(ry) + 1;
+  for (let dy = -RY; dy <= RY; dy++) {
+    for (let dx = -RX; dx <= RX; dx++) {
+      const nx = dx / rx, ny = dy / ry;
+      const d = Math.sqrt(nx * nx + ny * ny);
+      const hs = hash2(dx + 70, dy + 70, seed);
+      if (d > 1 - jag + jag * hs) continue;
+      if (o.dens !== undefined && o.dens < 1 && hash2(dx + 70, dy + 70, seed * 3) > o.dens) continue;
+      const cl = hash2((dx + 80) >> 2, (dy + 80) >> 2, seed * 11) - 0.5;
+      const l = -(nx * 0.45 + ny * 0.85) * 0.95 + (hs - 0.5) * 0.6 + cl * 0.55 + tone - (dy > 0 ? d * 0.18 : 0);
+      const idx = l > 0.62 ? 4 : l > 0.3 ? 3 : l > -0.05 ? 2 : l > -0.42 ? 1 : 0;
+      let c = cols[idx];
+      if (o.accent && hash2(dx + 70, dy + 70, seed * 7) < (o.rate ?? 0)) c = o.accent[Math.floor(hash2(dx + 70, dy + 70, seed * 5) * o.accent.length)];
+      g.fillStyle = px.col(c);
+      g.fillRect(R(cx + dx), R(cy + dy), 1, 1);
     }
-    for (let k = 0; k < 4; k++) { px.line('#d8d0a0', x, y, x + (k - 1.5) * 1.5, y - 3.6 + Math.abs(k - 1.5) * 0.6, 0.5); px.rect('#b8501c', x + (k - 1.5) * 1.5 - 0.25, y - 4.2 + Math.abs(k - 1.5) * 0.6, 0.9, 0.9); }
+  }
+}
+
+const ramp = (c: string) => [sh(c, -0.5), sh(c, -0.28), c, sh(c, 0.2), sh(c, 0.4)];
+
+/** 先細りの枝/幹 (左=光 中=地 右=影の 3 色で 1 ドット幅の筋を作る) */
+function limb(px: Px, cs: [string, string, string], x0: number, y0: number, x1: number, y1: number, w0: number, w1: number) {
+  const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+    const w = Math.max(1, R(w0 + (w1 - w0) * t));
+    const xl = R(x - (w - 1) / 2);
+    for (let k = 0; k < w; k++) dot(px, w === 1 ? cs[1] : k === 0 ? cs[0] : k === w - 1 ? cs[2] : cs[1], xl + k, R(y), 1, 1);
+  }
+}
+const barkCols = (c: string): [string, string, string] => [sh(c, 0.22), c, sh(c, -0.34)];
+
+/** 幹: 樹皮の縦の筋・根張り・光と影 */
+function trunk(px: Px, c: string, x: number, topY: number, w0: number, w1: number, lean = 0, seed = 1) {
+  const by = FAY, hgt = by - topY;
+  for (let y = by - 1; y >= topY; y--) {
+    const p = (by - 1 - y) / Math.max(1, hgt);
+    const flare = by - 1 - y < 4 ? (4 - (by - 1 - y)) * 0.8 : 0;
+    const hw = Math.round((w0 + (w1 - w0) * p) / 2 + flare);
+    const cx = x + Math.round(lean * p + Math.sin(y * 0.2 + seed) * 0.6);
+    for (let k = -hw; k <= hw; k++) {
+      const u = (k + hw) / Math.max(1, hw * 2);
+      const ridge = hash2(k + 20, (y >> 2) + (k > 0 ? 7 : 0), seed * 17);
+      let cc = u < 0.2 ? sh(c, 0.26) : u < 0.5 ? c : u < 0.8 ? sh(c, -0.2) : sh(c, -0.4);
+      if (ridge > 0.78 && u > 0.2) cc = sh(cc, -0.22);
+      else if (ridge < 0.1 && u < 0.6) cc = sh(cc, 0.14);
+      if (k === -hw || k === hw) cc = u < 0.5 ? sh(c, 0.05) : sh(c, -0.5);
+      dot(px, cc, cx + k, y, 1, 1);
+    }
+  }
+}
+
+/** 接地の落ち影 (木の根元・草むらの足元)。2 トーンの扁平な楕円 */
+function groundShadow(px: Px, cx: number, rx: number, ry = 2) {
+  const g = px.g;
+  g.save();
+  for (let dy = -ry; dy <= ry; dy++) {
+    for (let dx = -rx; dx <= rx; dx++) {
+      const d = (dx / rx) ** 2 + (dy / ry) ** 2;
+      if (d > 1) continue;
+      if (d > 0.62 && hash2(dx + 30, dy + 30, 5) > 0.75) continue;
+      g.globalAlpha = d < 0.4 ? 0.42 : 0.26;
+      g.fillStyle = px.col('#1c2a14');
+      g.fillRect(R(cx + dx), FAY + dy + 1, 1, 1);
+    }
+  }
+  g.restore();
+}
+
+/** 葉 (3〜5 ドットの小さな葉。向き dx,dy) */
+function leaf(px: Px, c: string, x: number, y: number, dx: number, dy: number, hi = true) {
+  const n = Math.max(Math.abs(dx), Math.abs(dy), 1);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const lx = x + dx * t, ly = y + dy * t;
+    dot(px, i === 0 ? sh(c, -0.25) : c, lx, ly, 1, 1);
+    if (i > 0 && i < n && n >= 3) dot(px, hi ? sh(c, 0.18) : c, lx, ly - 1, 1, 1);
+    if (i > 0 && i < n && n >= 4) dot(px, sh(c, -0.15), lx, ly + 1, 1, 1);
+  }
+}
+
+/* ───────── 花の頭 ───────── */
+/** 放射状の花びら */
+function petals(px: Px, x: number, y: number, n: number, L: number, c0: string, c1: string, o: { wide?: boolean; rot?: number; flat?: number } = {}) {
+  const flat = o.flat ?? 0.92;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + (o.rot ?? -Math.PI / 2);
+    const ca = Math.cos(a), sa = Math.sin(a) * flat;
+    for (let r = 1; r <= L; r++) {
+      const px0 = R(x + ca * r), py0 = R(y + sa * r);
+      const c = k % 2 ? c0 : sh(c0, 0.06);
+      dot(px, r > L * 0.7 ? c1 : c, px0, py0, 1, 1);
+      if (o.wide && r >= 2 && r < L) { const nx = R(x + ca * r - sa * 0.9), ny = R(y + sa * r + ca * 0.9); dot(px, sh(c, k % 2 ? -0.12 : 0.04), nx, ny, 1, 1); }
+    }
+  }
+}
+
+function bloomHead(px: Px, s: PlantSpec, x: number, y: number, i: number) {
+  const [c0, c1] = s.c, f = s.f;
+  const cx = R(x), cy = R(y);
+  if (has(f, 'lily')) {                         // ヤマユリ: 反り返る大きな 6 弁
+    petals(px, cx, cy, 6, 6, c0, c1, { wide: true, rot: 0.3 });
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2 + 0.3; dot(px, '#a8402e', cx + R(Math.cos(a) * 3.2), cy + R(Math.sin(a) * 2.8), 1, 1); }
+    for (let k = 0; k < 4; k++) dot(px, '#b8501c', cx + (k - 1.5) * 1.5 + 0.5, cy - 4 + Math.abs(k - 1.5), 1, 1);
+    dot(px, '#e8c850', cx, cy, 1, 1);
     return;
   }
-  if (has(f, 'hibiscus')) {                   // ハイビスカス: 大きな 5 枚の花びらと長い雄しべ
+  if (has(f, 'hibiscus')) {                     // ハイビスカス: 大きな 5 弁と長い雄しべ
     for (let k = 0; k < 5; k++) {
       const a = (k / 5) * Math.PI * 2 - 1.3;
-      px.blob(k % 2 ? c0 : sh(c0, 0.06), x + Math.cos(a) * 3.6, y + Math.sin(a) * 3.2, 3.1, 2.8, { dark: -0.22, light: 0.2 });
+      shaded(px, k % 2 ? c0 : sh(c0, 0.06), cx + Math.cos(a) * 3.8, cy + Math.sin(a) * 3.3, 3.4, 3.0, { dark: -0.25 });
     }
-    px.blob(sh(c0, -0.5), x, y, 1.7, 1.5, { dark: -0.2 });
-    thickLine(px, '#f6d84a', x, y, x + 3.6, y - 5.6, 0.7, 0.5);
-    for (let k = 0; k < 5; k++) px.rect(k % 2 ? '#f6c830' : '#e8a020', x + 3.2 + (k - 2) * 0.35, y - 6.1 + Math.abs(k - 2) * 0.35, 0.5, 0.5);
-    px.rect('#fff2a0', x + 3.2, y - 6.3, 0.5, 0.5);
-    px.rect('#d8283c', x + 4.0, y - 6.5, 0.7, 0.7);
+    shaded(px, sh(c0, -0.45), cx, cy, 1.8, 1.6, { dark: -0.2 });
+    dline(px, '#f6d84a', cx, cy, cx + 3, cy - 6); dot(px, '#e8a020', cx + 2, cy - 7, 3, 1); dot(px, '#fff2a0', cx + 3, cy - 8, 1, 1); dot(px, '#d8283c', cx + 4, cy - 6, 1, 1);
     return;
   }
-  if (has(f, 'tulip')) { px.blob(c0, x, y - 0.5, 2.6, 3.2, { dark: -0.22, light: 0.18 }); px.poly(sh(c0, -0.3), [[x - 2.4, y - 1.5], [x - 1.2, y - 4.4], [x, y - 2.0]]); px.poly(sh(c0, 0.1), [[x + 2.4, y - 1.5], [x + 1.2, y - 4.4], [x, y - 2.0]]); px.poly(c1, [[x - 1.0, y - 1.2], [x - 0.5, y - 3.6], [x + 0.1, y - 1.2]]); return; }
-  if (has(f, 'bell')) {                       // リンドウ・クロユリ: 釣り鐘
-    px.poly(c0, [[x - 1.6, y - 4], [x + 1.6, y - 4], [x + 2.6, y], [x - 2.6, y]]);
-    px.poly(c1, [[x - 1.6, y - 4], [x - 0.8, y - 4], [x - 1.4, y]]); px.poly(sh(c0, -0.3), [[x + 1.0, y - 4], [x + 1.6, y - 4], [x + 2.6, y], [x + 1.6, y]]);
-    for (let k = 0; k < 5; k++) px.poly(sh(c0, k % 2 ? -0.12 : 0.05), [[x - 2.6 + k * 1.06, y], [x - 1.6 + k * 1.06, y], [x - 2.0 + k * 1.06, y + 1.1]]);
+  if (has(f, 'tulip')) {                        // チューリップ: カップ形
+    px.poly(c0, [[cx - 2.5, cy - 2], [cx - 1.5, cy - 5], [cx - 0.5, cy - 3], [cx + 0.5, cy - 5], [cx + 1.5, cy - 3], [cx + 2.5, cy - 5], [cx + 3, cy - 1.5], [cx + 1.5, cy + 1.6], [cx - 1.5, cy + 1.6]]);
+    px.poly(c1, [[cx - 2.2, cy - 2.2], [cx - 1.5, cy - 4.6], [cx - 0.6, cy - 2.4], [cx - 1, cy + 0.6], [cx - 2, cy]]);
+    px.poly(sh(c0, -0.3), [[cx + 1.5, cy - 2.6], [cx + 3, cy - 1.5], [cx + 1.5, cy + 1.6], [cx + 1, cy + 0.6]]);
     return;
   }
-  if (has(f, 'trumpet')) {                    // スイセン: 6 枚の白い花びらと黄色いラッパ
-    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; px.blob(c0, x + Math.cos(a) * 2.8, y + Math.sin(a) * 2.5, 1.9, 1.6, { dark: -0.1, light: 0.06 }); }
-    px.blob(c1, x + 0.4, y, 1.6, 1.4, { dark: -0.2, light: 0.15 }); px.rect(sh(c1, -0.4), x - 0.1, y - 0.1, 1, 0.8); return;
+  if (has(f, 'bell')) {                         // リンドウ・クロユリ: 釣り鐘
+    px.poly(c0, [[cx - 2, cy - 4.5], [cx + 2.5, cy - 4.5], [cx + 3.5, cy + 0.5], [cx - 3, cy + 0.5]]);
+    px.poly(c1, [[cx - 2, cy - 4.5], [cx - 0.6, cy - 4.5], [cx - 1.4, cy + 0.5], [cx - 3, cy + 0.5]]);
+    px.poly(sh(c0, -0.3), [[cx + 1.4, cy - 4.5], [cx + 2.5, cy - 4.5], [cx + 3.5, cy + 0.5], [cx + 2, cy + 0.5]]);
+    for (let k = 0; k < 3; k++) dot(px, sh(c0, k % 2 ? -0.3 : -0.1), cx - 2 + k * 2, cy + 1, 1, 1);
+    dot(px, sh(c0, -0.5), cx - 1, cy - 3, 1, 3);
+    return;
   }
-  if (has(f, 'iris')) {                       // アヤメ類: 立つ 3 枚と垂れる 3 枚
-    P(c0, [[-1.2, -0.5], [-0.8, -4.8], [0.2, -5.2], [1.2, -4.8], [1.4, -0.5]]); P(sh(c0, 0.18), [[-1.2, -0.5], [-0.8, -4.8], [-0.4, -4.6], [-0.5, -0.5]]);
-    P(c0, [[-2.2, -2.8], [-4.6, -3.6], [-5.2, -1.4], [-3.0, -0.6]]); P(sh(c0, -0.08), [[2.2, -2.8], [4.6, -3.6], [5.2, -1.4], [3.0, -0.6]]);
-    P(sh(c0, -0.18), [[-2.6, 0], [-1.0, 0.6], [-0.2, 3.4], [-2.4, 3.0]]); P(sh(c0, -0.1), [[2.6, 0], [1.0, 0.6], [0.2, 3.4], [2.4, 3.0]]);
-    P('#f4e07a', [[-0.5, 0.2], [0.5, 0.2], [0.4, 2.4], [-0.4, 2.4]]); return;
+  if (has(f, 'trumpet')) {                      // スイセン: 6 弁 + 黄色いラッパ
+    petals(px, cx, cy, 6, 4, c0, sh(c0, 0.1), { wide: true, rot: 0.2 });
+    px.poly(c1, [[cx - 1.5, cy - 1.5], [cx + 2, cy - 1.5], [cx + 2.5, cy + 1.5], [cx - 1.5, cy + 1.5]]);
+    dot(px, sh(c1, -0.4), cx, cy, 1, 1); dot(px, sh(c1, 0.3), cx - 1, cy - 1, 1, 1);
+    return;
   }
-  if (has(f, 'peony')) {                      // ボタン・シャクヤク: 幾重にも重なる花びら
-    px.blob(sh(c0, -0.12), x, y, 5.0, 4.2, { dark: -0.2, light: 0.1 });
-    px.blob(c0, x - 0.3, y - 0.4, 4.0, 3.3, { dark: -0.15, light: 0.18 });
-    px.blob(c1, x - 0.5, y - 0.6, 2.4, 1.9, { dark: -0.1, light: 0.18 });
-    for (let k = 0; k < 8; k++) px.rect(sh(c0, -0.3), x - 3.4 + k * 0.9, y - 1.6 + (k % 3) * 1.4, 0.5, 0.5);
-    px.rect('#f6d84a', x - 0.5, y - 0.8, 1.2, 1); return;
+  if (has(f, 'iris')) {                         // アヤメ: 立つ 3 弁と垂れる 3 弁
+    px.poly(c0, [[cx - 1.4, cy], [cx - 1, cy - 5], [cx + 0.3, cy - 6], [cx + 1.5, cy - 5], [cx + 1.8, cy]]);
+    px.poly(sh(c0, 0.2), [[cx - 1.4, cy], [cx - 1, cy - 5], [cx - 0.2, cy - 5], [cx - 0.5, cy]]);
+    px.poly(c0, [[cx - 2, cy - 3], [cx - 5, cy - 4], [cx - 6, cy - 1.4], [cx - 2.4, cy - 0.4]]);
+    px.poly(sh(c0, -0.1), [[cx + 2.4, cy - 3], [cx + 5, cy - 4], [cx + 6, cy - 1.4], [cx + 2.8, cy - 0.4]]);
+    px.poly(sh(c0, -0.2), [[cx - 3, cy + 0.5], [cx - 1, cy + 1], [cx - 0.4, cy + 4], [cx - 2.6, cy + 3.4]]);
+    px.poly(sh(c0, -0.12), [[cx + 3, cy + 0.5], [cx + 1, cy + 1], [cx + 0.4, cy + 4], [cx + 2.6, cy + 3.4]]);
+    dot(px, '#f4e07a', cx, cy + 1, 1, 3);
+    return;
   }
-  if (has(f, 'rose')) { px.blob(sh(c0, -0.2), x, y, 4.2, 3.7, { dark: -0.2 }); px.blob(c0, x, y, 3.2, 2.8, { dark: -0.15, light: 0.15 }); px.blob(c1, x - 0.6, y - 0.6, 1.8, 1.5, { dark: -0.15, light: 0.1 }); px.curve(sh(c0, -0.45), x - 2, y + 0.4, x, y - 1.8, x + 1.8, y + 0.6, 0.5); px.curve(sh(c0, -0.4), x - 1.2, y - 0.6, x + 0.2, y + 1.2, x + 1.2, y - 0.8, 0.5); return; }
-  if (has(f, 'daisy')) { for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; px.line(c0, x + Math.cos(a) * 1.4, y + Math.sin(a) * 1.4, x + Math.cos(a) * 3.8, y + Math.sin(a) * 3.8, 0.75); } px.blob(c1, x, y, 1.5, 1.5, { dark: -0.25, light: 0.15 }); return; }
-  if (has(f, 'spider')) { for (let k = 0; k < 9; k++) { const a = -Math.PI / 2 + (k - 4) * 0.4; px.curve(c0, x, y, x + Math.cos(a) * 3.4, y + Math.sin(a) * 4.4 - 1.6, x + Math.cos(a) * 6.2, y + Math.sin(a) * 5.4 + 0.6, 0.5); } px.rect('#e8e0a0', x - 0.25, y - 0.5, 0.5, 1); return; }
-  if (has(f, 'thistle')) { for (let k = 0; k < 11; k++) { const a = (k / 11) * Math.PI * 2; px.line(k % 2 ? c0 : c1, x, y, x + Math.cos(a) * 3.8, y + Math.sin(a) * 3.0, 0.5); } px.blob(sh(c0, -0.3), x, y + 0.6, 2.1, 1.8, { dark: -0.2 }); for (let k = 0; k < 6; k++) px.rect('#5a8a44', x - 2.6 + k, y + 2.4, 0.5, 1.2); return; }
-  if (has(f, 'bud')) { px.blob('#b8d070', x, y - 0.4, 2.8, 3.2, { dark: -0.26, light: 0.2 }); for (let k = 0; k < 4; k++) px.curve('#8aa850', x - 2.2, y - 1.5 + k * 1.1, x, y - 0.6 + k * 1.1, x + 2.2, y - 1.5 + k * 1.1, 0.5); px.rect('#e6f0b0', x - 0.6, y - 3.2, 1.2, 0.9); return; }
-  if (has(f, 'pea')) { for (let k = 0; k < 7; k++) { const a = (k / 7) * Math.PI * 2; px.blob(k % 2 ? c0 : c1, x + Math.cos(a) * 2.4, y + Math.sin(a) * 2.0, 1.3, 1.2, { dark: -0.14, light: 0.14 }); } px.blob(sh(c0, -0.1), x, y, 1.3, 1.2); return; }
-  // 標準: 5 枚の花びら (サクラソウは先が割れる)
-  for (let k = 0; k < 5; k++) { const a = (k / 5) * Math.PI * 2 + i * 0.7 - 1.2; px.blob(k % 2 ? c0 : sh(c0, 0.05), x + Math.cos(a) * 2.8, y + Math.sin(a) * 2.5, 2.1, 1.9, { dark: -0.18, light: 0.16 }); }
-  px.blob('#f6d630', x, y, 1.1, 1.0, { dark: -0.1 }); void rnd;
+  if (has(f, 'peony') || has(f, 'rose')) {      // ボタン・バラ: 重なる花びら
+    const w = has(f, 'peony') ? 5 : 4;
+    px.poly(sh(c0, -0.2), [[cx - w, cy], [cx - w + 1, cy - w + 1], [cx, cy - w - 0.5], [cx + w - 1, cy - w + 1], [cx + w, cy], [cx + w - 1, cy + w - 1.5], [cx, cy + w - 0.5], [cx - w + 1, cy + w - 1.5]]);
+    px.poly(c0, [[cx - w + 1, cy - 0.5], [cx - w + 2, cy - w + 2], [cx, cy - w + 0.6], [cx + w - 2, cy - w + 2], [cx + w - 1, cy], [cx, cy + w - 2]]);
+    px.poly(c1, [[cx - w + 2, cy - 1], [cx - 1, cy - w + 2], [cx + 1, cy - w + 3], [cx, cy + 1], [cx - 2, cy + 1.4]]);
+    dline(px, sh(c0, -0.42), cx - 2, cy + 1, cx + 1, cy - 1); dline(px, sh(c0, -0.35), cx - 1, cy - 2, cx + 2, cy + 0);
+    if (has(f, 'peony')) { dot(px, '#f6d84a', cx - 1, cy - 1, 2, 1); }
+    return;
+  }
+  if (has(f, 'daisy')) {                        // ノジギク: 細い花びらが放射、黄色い芯
+    petals(px, cx, cy, 12, 4, c0, c0, { flat: 1 });
+    dot(px, c1, cx - 1, cy - 1, 2, 2); dot(px, sh(c1, 0.25), cx - 1, cy - 1, 1, 1);
+    return;
+  }
+  if (has(f, 'spider')) {                       // ハマユウ: 細く反り返る花びらが傘状に
+    for (let k = 0; k < 9; k++) {
+      const a = -Math.PI / 2 + (k - 4) * 0.42;
+      for (let r = 1; r <= 7; r++) dot(px, r > 5 ? c1 : c0, R(cx + Math.cos(a) * r * 0.9), R(cy + Math.sin(a) * r * 0.75 + (r > 4 ? (r - 4) * 0.8 : 0)), 1, 1);
+    }
+    dot(px, '#e8e0a0', cx, cy + 1, 1, 2);
+    return;
+  }
+  if (has(f, 'thistle')) {                      // ベニバナ: あざみ形の花
+    petals(px, cx, cy - 1, 11, 4, c0, c1, { flat: 0.75 });
+    px.poly(sh(c0, -0.3), [[cx - 2, cy], [cx + 2, cy], [cx + 1, cy + 3], [cx - 1, cy + 3]]);
+    dot(px, '#5a8a44', cx - 2, cy + 3, 4, 1);
+    return;
+  }
+  if (has(f, 'bud')) {                          // フキノトウ: 蕾の苞
+    px.poly('#b8d070', [[cx - 2.5, cy + 1.5], [cx - 3, cy - 2], [cx, cy - 4.5], [cx + 3, cy - 2], [cx + 2.5, cy + 1.5]]);
+    px.poly(sh('#b8d070', 0.2), [[cx - 2.4, cy + 1], [cx - 2.8, cy - 2], [cx - 0.6, cy - 3.6], [cx - 0.8, cy]]);
+    for (let k = 0; k < 3; k++) dline(px, '#8aa850', cx - 2, cy - 2 + k * 1.4, cx + 2, cy - 2 + k * 1.4);
+    dot(px, '#e6f0b0', cx - 1, cy - 4, 2, 1);
+    return;
+  }
+  if (has(f, 'pea')) {                          // レンゲソウ: 小さな花が輪になる
+    for (let k = 0; k < 7; k++) { const a = (k / 7) * Math.PI * 2; const ox = R(cx + Math.cos(a) * 3), oy = R(cy + Math.sin(a) * 2.5); dot(px, k % 2 ? c0 : c1, ox, oy, 2, 2); dot(px, sh(c0, -0.3), ox + 1, oy + 1, 1, 1); }
+    dot(px, sh(c0, -0.1), cx - 1, cy - 1, 2, 2);
+    return;
+  }
+  // 標準: 5 弁 (サクラソウ・カキツバタ…)
+  petals(px, cx, cy, 5, 3, c0, c1, { wide: true, rot: i * 0.7 - 1.2 });
+  dot(px, '#f6d630', cx, cy, 1, 1);
 }
 
-function stemLeaf(px: Px, c: string, x0: number, y0: number, x1: number, y1: number) {
-  thickLine(px, sh(c, -0.1), x0, y0, x1, y1, 0.9, 0.5);
-}
-function leaf(px: Px, c: string, x: number, y: number, dx: number, dy: number, w = 1.4) {
-  px.poly(c, [[x, y], [x + dx * 0.5 - dy * w * 0.4, y + dy * 0.5 + dx * w * 0.4], [x + dx, y + dy], [x + dx * 0.5 + dy * w * 0.4, y + dy * 0.5 - dx * w * 0.4]]);
-  px.line(sh(c, 0.25), x, y, x + dx * 0.9, y + dy * 0.9, 0.25);
-}
-
-/* ───────── 花 (stem + head) ───────── */
+/* ───────── 花 (茎 + 頭) ───────── */
 function drawBloom(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
   const lc = s.c[2];
   const hib = has(s.f, 'hibiscus'), big = hib || has(s.f, 'lily') || has(s.f, 'peony') || has(s.f, 'rose');
   const n = hib ? 2 : 3;
+  const lcs = [sh(lc, -0.32), sh(lc, -0.12), lc, sh(lc, 0.2)];
+  groundShadow(px, FAX, 17, 2);
+  // 根生葉
+  for (let k = -3; k <= 3; k++) {
+    const dir = k < 0 ? -1 : 1, L = 6 + (3 - Math.abs(k)) * 1.5;
+    for (let r = 0; r < L; r++) {
+      const x = FAX + k * 2 + dir * r * 0.75, y = FAY - 1 - r * 0.8 + Math.pow(r / L, 2) * 2.6;
+      dot(px, r < 2 ? lcs[0] : (k + r) % 3 === 0 ? lcs[3] : lcs[2], x, y, 1, 1);
+      if (r > 1 && r < L - 1) dot(px, lcs[1], x, y + 1, 1, 1);
+    }
+  }
   for (let i = 0; i < n; i++) {
-    const x0 = FAX + (i - (n - 1) / 2) * (hib ? 13 : 9) + (rnd() - 0.5) * 1.5;
-    const h = (big ? 24 : 21) + (i % 2) * 4 + (i === 1 ? 2 : 0);
-    const topX = x0 + (rnd() - 0.5) * 4;
-    px.curve(sh(lc, -0.05), x0, FAY, x0 + (topX - x0) * 0.1, FAY - h * 0.5, topX, FAY - h, 1.1, 0.7);
-    // 根生葉と茎葉
+    const x0 = R(FAX + (i - (n - 1) / 2) * (hib ? 15 : 12) + (rnd() - 0.5) * 2);
+    const h = (big ? 28 : 24) + (i % 2) * 5 + (i === 1 ? 2 : 0);
+    const topX = R(x0 + (rnd() - 0.5) * 5);
+    // 茎 (わずかに曲がる)
+    for (let y = 0; y <= h; y++) {
+      const u = y / h, x = x0 + (topX - x0) * u * u + Math.sin(u * 3 + i) * 0.7;
+      dot(px, y % 5 === 0 ? lcs[3] : u > 0.5 ? lcs[2] : lcs[1], x, FAY - 1 - y, 1, 1);
+      dot(px, lcs[0], x + 1, FAY - 1 - y, 1, 1);
+    }
+    // 茎葉
     const nl = big ? 4 : 3;
     for (let k = 0; k < nl; k++) {
-      const yy = FAY - 3 - k * (h / (nl + 0.8)), side = k % 2 ? 1 : -1;
-      leaf(px, k % 2 ? sh(lc, 0.12) : sh(lc, -0.12), x0 + (topX - x0) * (1 - (yy - (FAY - h)) / h) , yy, side * (hib ? 6.4 : 5.6), -1.8 - k * 0.2, hib ? 1.9 : 1.5);
+      const u = (k + 1) / (nl + 1.2), yy = FAY - 1 - u * h, xx = x0 + (topX - x0) * u * u, side = k % 2 ? 1 : -1;
+      leaf(px, k % 2 ? lcs[3] : lcs[2], xx, yy, side * (hib ? 7 : 6), -2 - k % 2);
     }
-    for (let k = -1; k <= 1; k++) leaf(px, sh(lc, -0.2), x0, FAY - 0.5, k * 4.2, -5.4 + Math.abs(k) * 2.2, 1.2);
-    if (bloom) {
-      const key = Object.keys(HEAD_K).find((k) => has(s.f, k));
-      const hk = key ? HEAD_K[key] : 1.35;
-      bloomHead(scalePx(px, topX, FAY - h - 1.5, hk), s, topX, FAY - h - 1.5, rnd, i);
-    }
-    else { px.blob(sh(lc, 0.18), topX, FAY - h - 1.5, 1.5, 2.0, { dark: -0.25, light: 0.15 }); }
+    const hy = FAY - 1 - h - 3;
+    if (bloom) bloomHead(px, s, topX, hy, i);
+    else { px.poly(lcs[3], [[topX - 1, hy + 2], [topX, hy - 2], [topX + 1.5, hy + 2]]); dot(px, lcs[1], topX + 1, hy, 1, 2); }
   }
-  void stemLeaf;
 }
 
-/* ───────── ラベンダー / ハギ (spike) ───────── */
+/* ───────── ラベンダー / ハギ ───────── */
 function drawHagi(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
   const [c0, c1, lc] = s.c;
-  // 株元から立ち上がって、弓なりにしなる枝。枝いっぱいに小さな蝶形花がつく
-  for (let i = 0; i < 7; i++) {
-    const dir = i % 2 ? 1 : -1, x0 = FAX + (i - 3) * 3.2;
-    const reach = 11 + (i % 3) * 5, h = 20 + (i % 4) * 3;
+  groundShadow(px, FAX, 22, 2);
+  for (let i = 0; i < 9; i++) {
+    const dir = i % 2 ? 1 : -1, x0 = FAX + (i - 4) * 2.4;
+    const reach = 12 + (i % 3) * 6, h = 22 + (i % 4) * 4;
     const pts: [number, number][] = [];
-    for (let k = 0; k <= 16; k++) { const u = k / 16; pts.push([x0 + dir * reach * Math.pow(u, 1.5) * (0.55 + u * 0.45), FAY - h * Math.sin(u * Math.PI * 0.62) + Math.pow(u, 3) * 8]); }
-    for (let k = 0; k + 1 < pts.length; k++) thickLine(px, k % 4 === 0 ? sh(lc, 0.1) : sh(lc, -0.18), pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], 0.9, 0.5);
-    for (let k = 1; k < pts.length; k += 2) {
+    for (let k = 0; k <= 22; k++) { const u = k / 22; pts.push([x0 + dir * reach * Math.pow(u, 1.5) * (0.55 + u * 0.45), FAY - 1 - h * Math.sin(u * Math.PI * 0.62) + Math.pow(u, 3) * 9]); }
+    for (let k = 0; k < pts.length; k++) dot(px, k % 4 === 0 ? sh(lc, 0.14) : sh(lc, -0.22), pts[k][0], pts[k][1], 1, 1);
+    for (let k = 2; k < pts.length; k += 2) {
       const [x, y] = pts[k];
-      leaf(px, k % 4 === 1 ? sh(lc, 0.08) : sh(lc, -0.1), x, y, dir * 2.2, 1.2, 0.9); leaf(px, sh(lc, 0.14), x, y, -dir * 1.6, -1.6, 0.8);
-      if (bloom && k > 3) { px.blob(c0, x + dir * 0.6, y - 0.7, 1.15, 0.95, { dark: -0.22, light: 0.22 }); px.blob(c1, x - dir * 0.6, y + 0.7, 0.95, 0.85, { dark: -0.2, light: 0.2 }); }
+      leaf(px, k % 4 === 2 ? sh(lc, 0.1) : sh(lc, -0.1), x, y, dir * 3, 1.5); leaf(px, sh(lc, 0.2), x, y, -dir * 2, -2);
+      if (bloom && k > 3) {
+        dot(px, c0, x + dir, y - 2, 2, 2); dot(px, sh(c0, 0.25), x + dir, y - 2, 1, 1); dot(px, sh(c0, -0.3), x + dir + 1, y - 1, 1, 1);
+        dot(px, c1, x - dir, y + 1, 2, 2); dot(px, sh(c1, 0.3), x - dir, y + 1, 1, 1);
+      }
     }
   }
+  void rnd;
 }
 
 function drawSpike(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
   const [c0, c1, lc] = s.c;
   if (has(s.f, 'arch')) { drawHagi(px, s, rnd, bloom); return; }
-  const arch = false;
-  const N = arch ? 6 : 9;
+  groundShadow(px, FAX, 26, 2);
+  // 株元の葉
+  for (let k = 0; k < 30; k++) {
+    const x = FAX - 24 + k * 1.6, dir = k % 2 ? 1 : -1;
+    dline(px, k % 3 ? sh(lc, -0.2) : sh(lc, 0.1), x, FAY - 1, x + dir * 2, FAY - 6 - (k % 5));
+  }
+  const N = 9;
   for (let i = 0; i < N; i++) {
-    const x0 = FAX - 24 + i * (48 / (N - 1)) + (rnd() - 0.5) * 2;
-    const h = (arch ? 17 : 22) + rnd() * 5;
-    const lean = arch ? (i - (N - 1) / 2) * 3.0 : (rnd() - 0.5) * 3;
+    const x0 = R(FAX - 24 + i * (48 / (N - 1)) + (rnd() - 0.5) * 2);
+    const h = 26 + R(rnd() * 6);
+    const lean = R((rnd() - 0.5) * 4);
     const pts: [number, number][] = [];
-    for (let k = 0; k <= 12; k++) { const u = k / 12; pts.push([x0 + lean * Math.pow(u, 1.6) + Math.sin(u * 2 + i) * 0.5, FAY - u * h + (arch ? Math.pow(u, 3) * 5 : 0)]); }
-    for (let k = 0; k + 1 < pts.length; k++) thickLine(px, k % 3 === 0 ? sh(lc, 0.12) : sh(lc, -0.08), pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], 0.8, 0.5);
+    for (let k = 0; k <= h; k++) { const u = k / h; pts.push([x0 + lean * u * u + Math.sin(u * 2 + i) * 0.5, FAY - 1 - k]); }
+    for (let k = 0; k < pts.length; k++) dot(px, k % 3 === 0 ? sh(lc, 0.12) : sh(lc, -0.12), pts[k][0], pts[k][1], 1, 1);
     if (bloom) {
-      const from = arch ? 0.28 : 0.62;
-      for (let k = Math.floor(from * 12); k <= 12; k++) {
-        const [x, y] = pts[k], u = k / 12;
-        const w = arch ? 1.6 : 1.2 * (1 - (u - from) * 0.35);
-        px.blob(k % 2 ? c0 : c1, x - w * 0.6, y, w, arch ? 1.0 : 1.5, { dark: -0.22, light: 0.2 });
-        px.blob(k % 2 ? c1 : c0, x + w * 0.6, y - 0.6, w * 0.9, arch ? 0.9 : 1.3, { dark: -0.2, light: 0.2 });
+      for (let k = Math.floor(h * 0.55); k <= h; k++) {
+        const [x, y] = pts[k], u = k / h, w = u > 0.93 ? 1 : 2;
+        const a = k % 3 === 0 ? c1 : c0;
+        dot(px, a, x - w + 1 - (k % 2 ? 1 : 0), y, w + 1, 1);
+        if (k % 2 === 0) dot(px, sh(c0, 0.28), x - w, y, 1, 1);
+        if (k % 3 === 1) dot(px, sh(c0, -0.3), x + 1, y, 1, 1);
       }
     }
-    leaf(px, sh(lc, -0.22), x0, FAY - 0.5, -3.4, -4.8, 0.9); leaf(px, sh(lc, -0.12), x0, FAY - 0.5, 3.4, -5.2, 0.9);
   }
 }
 
@@ -208,171 +310,155 @@ function drawSpike(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
 function drawShrub(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
   const [c0, c1, lc] = s.c;
   const name = s.name;
-  shadow(px, 22);
+  const seed = name.length * 7 + 3;
   if (name === 'クスノキ') {
-    // 大きな常緑樹: 若葉の明るい黄緑が樹冠の上にのる
-    trunk(px, '#5a4632', FAX, 20, 6, 4.4, -0.5);
-    branch(px, '#5a4632', FAX, FAY - 16, FAX - 12, FAY - 26, 2.0, 0.8); branch(px, '#5a4632', FAX, FAY - 16, FAX + 12, FAY - 27, 2.0, 0.8);
-    crown(px, rnd, FAX, FAY - 32, 26, 15, 14, 8.4, sh(lc, -0.1));
-    if (bloom) for (let k = 0; k < 40; k++) { const a = rnd() * Math.PI, rr = 0.4 + rnd() * 0.6; px.blob(rnd() > 0.4 ? c1 : c0, FAX - Math.cos(a) * 25 * rr, FAY - 34 - Math.sin(a) * 14 * rr, 1.5, 1.1, { dark: -0.12, light: 0.2 }); }
-    speckle(px, rnd, FAX, FAY - 32, 26, 15, 90, [sh(lc, -0.3), sh(lc, -0.12), lc, sh(lc, 0.22)]);
+    groundShadow(px, FAX, 24, 2);
+    trunk(px, '#5a4632', FAX, FAY - 26, 8, 5, -1, seed);
+    limb(px, barkCols('#5a4632'), FAX, FAY - 20, FAX - 13, FAY - 30, 3, 1); limb(px, barkCols('#5a4632'), FAX, FAY - 20, FAX + 13, FAY - 31, 3, 1);
+    const lcs = ramp(sh(lc, -0.12));
+    const blobs: [number, number, number, number][] = [[-16, -32, 11, 8], [16, -32, 11, 8], [0, -30, 15, 10], [-9, -42, 11, 8], [10, -42, 11, 8], [0, -48, 10, 7], [-21, -40, 8, 6], [22, -40, 8, 6]];
+    blobs.forEach(([dx, dy, rx, ry], i) => mass(px, FAX + dx, FAY + dy, rx, ry, lcs, { seed: seed + i * 13, tone: dy < -40 ? 0.1 : dy < -34 ? -0.02 : -0.18, accent: bloom ? [c0, c1] : undefined, rate: 0.16 }));
     return;
   }
   const carpet = name === 'ウンゼンツツジ' || name === 'ミヤマキリシマ';
-  const rx = carpet ? 25 : 19, ry = carpet ? 11 : 15, cy = FAY - ry + 1;
-  if (!carpet) { branch(px, '#4a3a2c', FAX - 4, FAY, FAX - 9, FAY - 8, 1.6, 0.8); branch(px, '#4a3a2c', FAX + 4, FAY, FAX + 8, FAY - 9, 1.6, 0.8); }
-  crown(px, rnd, FAX, cy, rx, ry, carpet ? 13 : 11, carpet ? 7.5 : 6.4, sh(lc, -0.1));
   const shaku = name === 'シャクナゲ';
+  const rx = carpet ? 28 : 21, ry = carpet ? 11 : 17, cy = FAY - ry;
+  groundShadow(px, FAX + 1, rx - 2, 2);
+  if (!carpet) { limb(px, barkCols('#4a3a2c'), FAX - 4, FAY - 1, FAX - 9, FAY - 11, 2, 1); limb(px, barkCols('#4a3a2c'), FAX + 4, FAY - 1, FAX + 8, FAY - 12, 2, 1); }
+  const lcs = ramp(sh(lc, -0.1));
+  const flower = bloom ? [c0, c1, sh(c0, 0.18), sh(c0, -0.22)] : undefined;
+  const fr = bloom ? (carpet ? 0.62 : name === 'ヤシオツツジ' ? 0.42 : 0.3) : 0;
+  const cells: [number, number, number, number][] = carpet
+    ? [[-18, -6, 11, 7], [-6, -8, 12, 8], [8, -8, 12, 8], [19, -6, 10, 7], [0, -12, 13, 7], [-12, -11, 9, 6], [13, -11, 9, 6]]
+    : [[-11, -9, 11, 9], [11, -9, 11, 9], [0, -10, 14, 10], [-8, -18, 10, 8], [9, -18, 10, 8], [0, -23, 10, 8], [-14, -17, 7, 6], [15, -17, 7, 6]];
+  cells.forEach(([dx, dy, rrx, rry], i) => mass(px, FAX + dx, FAY + dy, rrx, rry, lcs, { seed: seed + i * 9, tone: dy < -16 ? 0.12 : dy < -9 ? 0 : -0.2, accent: flower, rate: fr }));
   if (shaku) {
-    // 艶のある長い葉が放射状に、花は丸い房
-    for (let k = 0; k < 16; k++) { const a = Math.PI + (k / 15) * Math.PI; leaf(px, k % 2 ? sh(lc, 0.1) : sh(lc, -0.15), FAX + Math.cos(a) * 6, cy + 5 + Math.sin(a) * 3, Math.cos(a) * 9, Math.sin(a) * 7.5, 1.4); }
+    // 艶のある長い葉が放射状に + 丸い花房
+    for (let k = 0; k < 14; k++) { const a = Math.PI + (k / 13) * Math.PI; leaf(px, k % 2 ? sh(lc, 0.14) : sh(lc, -0.12), FAX + Math.cos(a) * 9, cy + 9 + Math.sin(a) * 4, Math.cos(a) * 8, Math.sin(a) * 6); }
     if (bloom) for (let k = 0; k < 6; k++) {
-      const bx = FAX - 12 + k * 4.8 + (rnd() - 0.5) * 2, by = FAY - 22 - (k % 3) * 3.2 + (rnd() - 0.5) * 2;
-      for (let j = 0; j < 7; j++) { const a = (j / 7) * Math.PI * 2; px.blob(j % 2 ? c0 : c1, bx + Math.cos(a) * 2.3, by + Math.sin(a) * 2.0, 1.6, 1.4, { dark: -0.2, light: 0.2 }); }
-      px.blob(sh(c0, 0.12), bx, by, 1.6, 1.4, { dark: -0.12 });
-    }
-    return;
-  }
-  speckle(px, rnd, FAX, cy, rx, ry, 70, [sh(lc, -0.3), sh(lc, -0.12), lc, sh(lc, 0.2)]);
-  if (bloom) {
-    const dense = carpet ? 62 : name === 'ヤシオツツジ' ? 38 : 20;
-    for (let k = 0; k < dense; k++) {
-      const a = Math.PI + rnd() * Math.PI, rr = Math.sqrt(rnd());
-      const x = FAX + Math.cos(a) * rx * 0.95 * rr, y = cy + Math.sin(a) * ry * 0.95 * rr - (carpet ? 1 : 0);
-      const sz = carpet ? 1.5 : 1.9;
-      // 漏斗形の花: 5 弁の小さな塊
-      px.blob(k % 3 === 0 ? c1 : c0, x, y, sz, sz * 0.85, { dark: -0.22, light: 0.2 });
-      if (!carpet && k % 4 === 0) { px.rect(sh(c0, -0.45), x - 0.25, y - 0.25, 0.5, 0.5); px.rect('#f6d630', x + 0.6, y - 1.2, 0.5, 0.5); }
+      const bx = R(FAX - 14 + k * 5.6 + (rnd() - 0.5) * 2), by = R(FAY - 27 - (k % 3) * 3 + (rnd() - 0.5) * 2);
+      for (let j = 0; j < 7; j++) { const a = (j / 7) * Math.PI * 2; const ox = bx + R(Math.cos(a) * 2.8), oy = by + R(Math.sin(a) * 2.4); dot(px, j % 2 ? c0 : c1, ox, oy, 2, 2); dot(px, sh(c0, -0.3), ox + 1, oy + 1, 1, 1); }
+      dot(px, sh(c0, 0.12), bx - 1, by - 1, 2, 2);
     }
   }
+  if (bloom && !shaku) for (let k = 0; k < 16; k++) { const a = Math.PI + rnd() * Math.PI, rr = Math.sqrt(rnd()); const x = FAX + Math.cos(a) * rx * 0.86 * rr, y = cy + Math.sin(a) * ry * 0.8 * rr; dot(px, '#f6d630', x, y, 1, 1); }
 }
 
 /* ───────── 樹木 ───────── */
-function treeFlower(px: Px, rnd: Rnd, cx: number, cy: number, rx: number, ry: number, n: number, c0: string, c1: string, sz = 1.4, centre = true) {
+function treeFlowers(px: Px, rnd: Rnd, cx: number, cy: number, rx: number, ry: number, n: number, c0: string, c1: string, sz = 2) {
   for (let k = 0; k < n; k++) {
     const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
     const x = cx + Math.cos(a) * rx * rr, y = cy + Math.sin(a) * ry * rr;
     const lit = -Math.cos(a) * 0.4 - Math.sin(a) * 0.6;
     const c = lit > 0.25 ? c1 : lit > -0.2 ? c0 : sh(c0, -0.2);
-    px.blob(c, x, y, sz, sz * 0.85, { dark: -0.14, light: 0.14 });
-    if (centre && k % 3 === 0) px.rect(sh(c0, -0.5), x - 0.25, y - 0.25, 0.5, 0.5);
+    dot(px, c, x, y, sz, sz);
+    if (sz > 1 && lit > 0) dot(px, sh(c1, 0.3), x, y, 1, 1);
   }
 }
 
-function drawTree(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean, wind: number) {
+function drawTree(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
   const [c0, c1, lc] = s.c;
   const name = s.name, f = s.f;
-  const bark = '#5a4636', barkD = '#3a2a20';
-  void wind;
-  shadow(px, 22);
+  const bark = '#6a4a34', barkD = '#3a2a20';
+  const seed = name.length * 5 + (name.charCodeAt(0) & 31);
+  const leafRamp = ramp(sh(lc, -0.1));
 
-  /* ── ウメ: ごつごつした幹と細く角ばった枝に、点々と小さな花 ── */
+  /* ── ウメ: ごつごつした幹と細く角ばった枝、点々と小さな花 ── */
   if (name.startsWith('ウメ') || name === 'ブンゴウメ') {
-    const tw: [number, number][] = [[FAX - 1, FAY], [FAX - 3, FAY - 9], [FAX + 1, FAY - 15], [FAX - 2, FAY - 20]];
-    for (let k = 0; k + 1 < tw.length; k++) branch(px, k % 2 ? bark : sh(bark, -0.1), tw[k][0], tw[k][1], tw[k + 1][0], tw[k + 1][1], 4.4 - k * 1.0, 3.4 - k * 0.9);
-    px.rect(sh(bark, 0.25), FAX - 3.6, FAY - 8, 0.5, 6); px.rect(barkD, FAX + 0.5, FAY - 12, 0.5, 7);
-    px.poly(bark, [[FAX - 5, FAY], [FAX - 2, FAY - 3], [FAX + 3, FAY - 3], [FAX + 6, FAY]]);
+    groundShadow(px, FAX, 20, 2);
+    trunk(px, '#5a4636', FAX - 1, FAY - 24, 8, 5, -3, seed);
     const tips: [number, number][] = [];
+    const bc = barkCols('#5a4636');
     const grow = (x: number, y: number, ang: number, len: number, w: number, depth: number) => {
       const x2 = x + Math.cos(ang) * len, y2 = y + Math.sin(ang) * len;
-      branch(px, bark, x, y, x2, y2, w, Math.max(0.5, w * 0.6));
+      limb(px, bc, x, y, x2, y2, w, Math.max(1, w * 0.7));
       if (depth <= 0) { tips.push([x2, y2]); return; }
       const k = depth > 2 ? 3 : 2;
-      for (let i = 0; i < k; i++) grow(x2, y2, ang + (rnd() - 0.5) * 1.6 + (i - (k - 1) / 2) * 0.5, len * (0.62 + rnd() * 0.2), Math.max(0.5, w * 0.6), depth - 1);
+      for (let i = 0; i < k; i++) grow(x2, y2, ang + (rnd() - 0.5) * 1.5 + (i - (k - 1) / 2) * 0.55, len * (0.66 + rnd() * 0.2), Math.max(1, w * 0.68), depth - 1);
     };
-    grow(FAX - 2, FAY - 20, -Math.PI / 2 - 1.0, 9, 2.4, 3); grow(FAX - 2, FAY - 20, -Math.PI / 2 + 0.9, 10, 2.4, 3); grow(FAX + 0.5, FAY - 14, -0.3, 8, 2.0, 3); grow(FAX - 2, FAY - 12, -Math.PI + 0.35, 9, 2.0, 3); grow(FAX - 2, FAY - 20, -Math.PI / 2 - 0.1, 8, 2.0, 3);
+    const tx = FAX - 3, ty = FAY - 24;
+    grow(tx, ty, -Math.PI / 2 - 1.0, 11, 3, 3); grow(tx, ty, -Math.PI / 2 + 0.9, 12, 3, 3); grow(tx + 1, FAY - 16, -0.3, 10, 2.4, 3); grow(tx, FAY - 14, -Math.PI + 0.35, 11, 2.4, 3); grow(tx, ty, -Math.PI / 2 - 0.1, 10, 2.4, 3);
     if (bloom) {
-      for (const [x, y] of tips) {
-        for (let m = 0; m < 3; m++) {
-          const fx = x + (rnd() - 0.5) * 3.4, fy = y + (rnd() - 0.5) * 3.0;
-          for (let a = 0; a < 5; a++) { const an = (a / 5) * Math.PI * 2; px.rect(a % 2 ? c0 : c1, fx + Math.cos(an) * 0.9 - 0.25, fy + Math.sin(an) * 0.9 - 0.25, 0.6, 0.6); }
-          px.rect('#e8b838', fx - 0.25, fy - 0.25, 0.5, 0.5);
-        }
+      for (const [x, y] of tips) for (let m = 0; m < 4; m++) {
+        const fx = x + (rnd() - 0.5) * 5, fy = y + (rnd() - 0.5) * 4;
+        dot(px, m % 2 ? c0 : c1, fx, fy, 2, 2); dot(px, sh(c1, 0.3), fx, fy, 1, 1); dot(px, sh(c0, -0.35), fx + 1, fy + 1, 1, 1);
+        if (m === 0) dot(px, '#e8b838', fx - 1, fy + 1, 1, 1);
       }
-    } else for (const [x, y] of tips) { leaf(px, sh(lc, 0.05), x, y, -2, -1.4, 1); leaf(px, sh(lc, -0.15), x, y, 2, -1.6, 1); }
+    } else for (const [x, y] of tips) { leaf(px, sh(lc, 0.05), x, y, -3, -2); leaf(px, sh(lc, -0.15), x, y, 3, -2); leaf(px, sh(lc, 0.2), x, y, 0, -3); }
     return;
   }
 
   /* ── シダレザクラ: 長く垂れる枝が花のカーテンになる ── */
   if (has(f, 'weep')) {
-    trunk(px, barkD, FAX - 1, 24, 6, 3.6, -1);
-    branch(px, barkD, FAX - 2, FAY - 22, FAX - 15, FAY - 30, 2.4, 1); branch(px, barkD, FAX - 2, FAY - 22, FAX + 14, FAY - 31, 2.4, 1);
-    const cc = bloom ? c0 : lc, cl = bloom ? c1 : sh(lc, 0.2), cd = bloom ? sh(c0, -0.2) : sh(lc, -0.3);
-    crown(px, rnd, FAX - 1, FAY - 33, 17, 8, 8, 6.6, cc);
-    for (let k = -12; k <= 12; k += 1.2) {            // 垂れる枝
-      const len = 14 + rnd() * 12 - Math.abs(k) * 0.45, x0 = FAX - 1 + k * 1.15, y0 = FAY - 32 + Math.abs(k) * 0.28;
-      for (let j = 0; j < len; j += 0.5) {
-        const sway = Math.sin(j * 0.25 + k) * 0.5;
-        px.rect(j % 3 === 0 ? cl : j % 2 ? cc : cd, x0 + sway, y0 + j, 0.5 + (j < 8 ? 0.5 : 0), 0.5);
-        if (bloom && j % 2 === 0 && rnd() > 0.4) px.rect(rnd() > 0.5 ? cl : cc, x0 + sway + (rnd() > 0.5 ? 0.5 : -0.5), y0 + j, 0.9, 0.9);
+    groundShadow(px, FAX, 22, 2);
+    trunk(px, barkD, FAX - 1, FAY - 28, 8, 5, -1, seed);
+    const bc = barkCols('#4a3628');
+    limb(px, bc, FAX - 2, FAY - 26, FAX - 15, FAY - 34, 3, 1); limb(px, bc, FAX - 2, FAY - 26, FAX + 14, FAY - 35, 3, 1);
+    const cs = bloom ? ramp(c0).map((c, i) => (i === 3 ? c1 : i === 4 ? sh(c1, 0.2) : c)) : leafRamp;
+    mass(px, FAX - 1, FAY - 37, 17, 8, cs, { seed, tone: 0.05, accent: bloom ? [sh(lc, 0.1), sh(lc, -0.1)] : undefined, rate: 0.07 });
+    mass(px, FAX - 12, FAY - 34, 9, 6, cs, { seed: seed + 3, tone: -0.1 });
+    mass(px, FAX + 11, FAY - 35, 9, 6, cs, { seed: seed + 5, tone: -0.05 });
+    for (let k = -14; k <= 14; k += 1) {                       // 垂れる枝
+      const len = 15 + R(rnd() * 12) - Math.abs(k) * 0.5, x0 = R(FAX - 1 + k * 1.2), y0 = FAY - 33 + Math.abs(k) * 0.3;
+      for (let j = 0; j < len; j++) {
+        const sway = Math.round(Math.sin(j * 0.22 + k) * 0.8);
+        const c = j % 4 === 0 ? cs[3] : j % 3 === 0 ? cs[1] : cs[2];
+        dot(px, c, x0 + sway, y0 + j, 1, 1);
+        if (bloom && j % 2 === 0 && rnd() > 0.35) dot(px, rnd() > 0.5 ? cs[3] : cs[2], x0 + sway + (rnd() > 0.5 ? 1 : -1), y0 + j, 1, 1);
       }
     }
-    if (bloom) treeFlower(px, rnd, FAX - 1, FAY - 33, 16, 7, 40, c0, c1, 1.3);
     return;
   }
 
   /* ── ブドウ棚 (マスカット): 棚の上に葉、房がぶら下がる ── */
   if (has(f, 'grape')) {
-    for (const x of [FAX - 24, FAX + 24]) { px.rect(barkD, x - 0.8, FAY - 30, 1.6, 30); px.rect(sh(barkD, 0.25), x - 0.8, FAY - 30, 0.5, 30); }
-    px.rect(sh(barkD, 0.1), FAX - 27, FAY - 31, 54, 1.2); px.rect(sh(barkD, 0.25), FAX - 27, FAY - 31, 54, 0.5);
-    for (let k = -4; k <= 4; k++) px.rect(barkD, FAX + k * 6, FAY - 30.5, 0.5, 1);
-    crown(px, rnd, FAX, FAY - 35, 28, 5.5, 14, 7.4, lc, { flat: 0.7 });
-    speckle(px, rnd, FAX, FAY - 35, 28, 5.5, 70, [sh(lc, -0.3), sh(lc, -0.1), lc, sh(lc, 0.24)], 0.7);
-    if (bloom) for (let b = 0; b < 8; b++) {
-      const bx = FAX - 21 + b * 6 + (rnd() - 0.5) * 2, by = FAY - 30;
-      const rows = 6 + (b % 3);
-      for (let r = 0; r < rows; r++) {
-        const w = Math.max(1, Math.round((rows - r) * 0.6 + 0.8));
+    groundShadow(px, FAX, 26, 2);
+    for (const x of [FAX - 25, FAX + 25]) { dot(px, barkD, x - 1, FAY - 34, 3, 34); dot(px, sh(barkD, 0.3), x - 1, FAY - 34, 1, 34); }
+    dot(px, sh(barkD, 0.05), FAX - 28, FAY - 35, 57, 2); dot(px, sh(barkD, 0.3), FAX - 28, FAY - 35, 57, 1);
+    for (let k = -4; k <= 4; k++) dot(px, barkD, FAX + k * 6, FAY - 34, 1, 2);
+    for (let i = 0; i < 7; i++) mass(px, FAX - 24 + i * 8, FAY - 40 + (i % 2) * 1, 9, 6, leafRamp, { seed: seed + i * 7, tone: -0.02 + (i % 3) * 0.04, jag: 0.3 });
+    if (bloom) for (let b = 0; b < 6; b++) {
+      const bx = R(FAX - 20 + b * 8 + (rnd() - 0.5) * 2), by = FAY - 34;
+      const widths = [3, 3, 2, 2, 1].slice(0, 4 + (b % 2));
+      dot(px, '#6a5a3a', bx + 2, by, 1, 2);
+      widths.forEach((w, r) => {
         for (let c = 0; c < w; c++) {
-          const gx = bx + (c - (w - 1) / 2) * 1.5, gy = by + r * 1.5 + 1;
-          px.blob(c0, gx, gy, 0.95, 0.95, { dark: -0.2, light: 0.2 });
-          px.rect(c1, gx - 0.4, gy - 0.45, 0.5, 0.5);
+          const gx = bx + 3 - w + c * 2 + (r % 2 ? 0 : 0), gy = by + 2 + r * 2;
+          dot(px, c0, gx, gy, 2, 2); dot(px, sh(c0, -0.35), gx + 1, gy + 1, 1, 1); dot(px, c1, gx, gy, 1, 1);
         }
-      }
-      px.rect('#6a5a3a', bx - 0.25, by, 0.5, 1.4);
+      });
     }
     return;
   }
 
-  /* ── モミジ: 薄い樹冠が段になって重なる。掌の形の葉が赤〜橙 ── */
+  /* ── モミジ: 薄い樹冠が段になって重なる ── */
   if (name === 'モミジ') {
-    trunk(px, '#5a4a40', FAX, 26, 4.2, 2.2, 0.8);
-    branch(px, '#5a4a40', FAX, FAY - 14, FAX - 14, FAY - 20, 1.6, 0.8); branch(px, '#5a4a40', FAX, FAY - 20, FAX + 15, FAY - 26, 1.6, 0.8); branch(px, '#5a4a40', FAX + 1, FAY - 25, FAX - 11, FAY - 33, 1.4, 0.7);
-    const leaves = bloom ? [c0, c1, '#f2a22a', '#c8281c'] : [lc, sh(lc, 0.16), sh(lc, -0.14), sh(lc, 0.06)];
-    const tiers: [number, number, number, number][] = [[FAX - 13, FAY - 19, 11, 4.6], [FAX + 14, FAY - 25, 11, 4.4], [FAX - 10, FAY - 32, 11, 4.4], [FAX + 4, FAY - 37, 13, 5]];
-    for (const [x, y, rx, ry] of tiers) {
-      px.ell(sh(leaves[0], -0.38), x, y + 0.8, rx, ry);
-      for (let k = 0; k < 60; k++) {
-        const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
-        const lx = x + Math.cos(a) * rx * rr, ly = y + Math.sin(a) * ry * rr;
-        const lit = -Math.cos(a) * 0.3 - Math.sin(a) * 0.7;
-        const c = lit > 0.3 ? leaves[1] : lit > -0.1 ? leaves[(k % 2) ? 2 : 3] : leaves[0];
-        // 掌状の葉: 5 本の指
-        px.rect(c, lx - 0.25, ly - 0.75, 0.5, 1.5); px.rect(c, lx - 0.75, ly - 0.25, 1.5, 0.5); px.rect(c, lx - 0.5, ly - 0.5, 1.0, 1.0);
-      }
-    }
+    groundShadow(px, FAX, 20, 2);
+    trunk(px, '#5a4a40', FAX, FAY - 28, 6, 3, 1, seed);
+    const bc = barkCols('#5a4a40');
+    limb(px, bc, FAX, FAY - 16, FAX - 14, FAY - 22, 2, 1); limb(px, bc, FAX, FAY - 22, FAX + 15, FAY - 28, 2, 1); limb(px, bc, FAX + 1, FAY - 27, FAX - 11, FAY - 35, 2, 1);
+    const cs = bloom ? [sh(c0, -0.4), sh(c0, -0.2), c0, c1, '#f6c04a'] : leafRamp;
+    const tiers: [number, number, number, number][] = [[-13, -21, 11, 6], [14, -27, 11, 6], [-10, -34, 11, 6], [4, -40, 13, 7], [18, -17, 8, 5]];
+    tiers.forEach(([dx, dy, rx, ry], i) => mass(px, FAX + dx, FAY + dy, rx, ry, cs, { seed: seed + i * 11, tone: dy < -30 ? 0.12 : 0, jag: 0.34, accent: bloom ? ['#f2a22a', '#c8281c'] : undefined, rate: 0.2 }));
     return;
   }
 
-  /* ── オリーブ: よじれた太い幹、まばらな銀緑の細い葉 ── */
+  /* ── オリーブ: よじれた太い幹、銀緑のまばらな葉 ── */
   if (has(f, 'olive')) {
-    const g = [FAX - 3, FAX + 2, FAX - 1, FAX + 3];
-    for (let k = 0; k < 3; k++) branch(px, k % 2 ? bark : sh(bark, -0.1), g[k], FAY - k * 8, g[k + 1], FAY - (k + 1) * 8, 6 - k * 1.2, 5 - k * 1.2);
-    px.poly(barkD, [[FAX - 1.4, FAY - 2], [FAX + 0.2, FAY - 12], [FAX - 0.4, FAY - 12]]);
-    px.poly(bark, [[FAX - 5, FAY], [FAX - 2, FAY - 3], [FAX + 3, FAY - 3], [FAX + 6, FAY]]);
-    branch(px, bark, FAX + 3, FAY - 22, FAX - 11, FAY - 31, 2.4, 0.9); branch(px, bark, FAX + 3, FAY - 22, FAX + 14, FAY - 30, 2.4, 0.9); branch(px, bark, FAX + 3, FAY - 24, FAX + 2, FAY - 36, 2, 0.9);
-    const sil = '#a8b88a', dk = '#566a40';
-    crown(px, rnd, FAX + 1, FAY - 31, 21, 11, 9, 5.4, '#6a7e50');
-    px.g.globalAlpha = 0.55; px.ell(sh(dk, -0.2), FAX + 1, FAY - 31, 19, 10); px.g.globalAlpha = 1;
-    for (let k = 0; k < 220; k++) {
+    groundShadow(px, FAX, 22, 2);
+    trunk(px, '#6a5a48', FAX, FAY - 22, 9, 5, 2, seed);
+    const bc = barkCols('#6a5a48');
+    limb(px, bc, FAX + 2, FAY - 22, FAX - 12, FAY - 33, 3, 1); limb(px, bc, FAX + 2, FAY - 22, FAX + 14, FAY - 32, 3, 1); limb(px, bc, FAX + 2, FAY - 24, FAX + 2, FAY - 38, 2, 1);
+    const cs = ['#3e4e30', '#566a40', '#7a9068', '#a8b88a', '#d4e0b0'];
+    ([[-14, -36, 11, 7], [14, -35, 11, 7], [1, -40, 14, 9], [-6, -47, 9, 6], [9, -46, 9, 6]] as [number, number, number, number][]).forEach(([dx, dy, rx, ry], i) => mass(px, FAX + dx, FAY + dy, rx, ry, cs, { seed: seed + i * 9, tone: dy < -42 ? 0.2 : 0.02, dens: 0.72, jag: 0.4 }));
+    for (let k = 0; k < 90; k++) {
       const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd());
-      const x = FAX + 1 + Math.cos(a) * 21 * rr, y = FAY - 31 + Math.sin(a) * 11 * rr;
+      const x = FAX + 1 + Math.cos(a) * 24 * rr, y = FAY - 40 + Math.sin(a) * 11 * rr;
       const lit = -Math.cos(a) * 0.4 - Math.sin(a) * 0.6;
-      const c = lit > 0.2 ? '#d4e0b0' : k % 3 === 0 ? dk : sil;
       const d = rnd() > 0.5 ? 1 : -1;
-      px.line(c, x, y, x + d * 1.6, y - 0.8, 0.5);
+      dot(px, lit > 0.2 ? '#d4e0b0' : k % 3 === 0 ? '#566a40' : '#a8b88a', x, y, 2, 1); dot(px, '#8fa476', x + d, y - 1, 1, 1);
     }
-    if (bloom) for (let k = 0; k < 7; k++) px.blob('#2a2230', FAX - 12 + rnd() * 28, FAY - 26 - rnd() * 8, 0.8, 0.9, { dark: -0.1, light: 0.3 });
+    if (bloom) for (let k = 0; k < 9; k++) { const x = FAX - 14 + rnd() * 30, y = FAY - 36 - rnd() * 8; dot(px, '#2a2230', x, y, 2, 2); dot(px, '#6a5a78', x, y, 1, 1); }
     return;
   }
 
@@ -382,84 +468,91 @@ function drawTree(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean, wind: number) 
   const citrus = ['ミカン', 'ナツミカン', 'スダチ', 'ユズ'].includes(name);
   const nashi = name === 'ニジッセイキナシ';
   const fuji = name === 'フジザクラ', yae = name === 'ナラヤエザクラ';
-  let th = 20, cw = 26, ch = 14, ccy = FAY - 30;
-  if (momo) { th = 20; cw = 16; ch = 19; ccy = FAY - 31; }
-  if (citrus) { th = 12; cw = name === 'スダチ' ? 17 : 22; ch = name === 'ユズ' ? 14 : 17; ccy = FAY - 22 - (name === 'スダチ' ? 1 : 0); }
-  if (fuji) { th = 11; cw = 21; ch = 12; ccy = FAY - 19; }
-  if (apple) { th = 16; cw = 22; ch = 15; ccy = FAY - 27; }
-  if (nashi) { th = 22; cw = 20; ch = 17; ccy = FAY - 32; }
+  let th = 24, cw = 27, ch = 17, ccy = FAY - 36;
+  if (momo) { th = 22; cw = 19; ch = 22; ccy = FAY - 38; }
+  if (citrus) { th = 12; cw = name === 'スダチ' ? 17 : 24; ch = name === 'ユズ' ? 15 : 18; ccy = FAY - 24; }
+  if (fuji) { th = 11; cw = 22; ch = 14; ccy = FAY - 22; }
+  if (apple) { th = 17; cw = 23; ch = 17; ccy = FAY - 31; }
+  if (nashi) { th = 24; cw = 21; ch = 19; ccy = FAY - 38; }
   const tc = momo ? '#6a4a3a' : bark;
-  trunk(px, tc, FAX, th + 4, citrus ? 5.4 : fuji ? 6.4 : 5.6, citrus ? 4 : 3.8, -0.4);
-  if (fuji) { branch(px, tc, FAX - 1, FAY - 4, FAX - 10, FAY - 11, 2.4, 1); branch(px, tc, FAX + 1, FAY - 4, FAX + 10, FAY - 12, 2.4, 1); }
+  groundShadow(px, FAX + 1, Math.min(cw, 24), 2);
+  trunk(px, tc, FAX, FAY - th - 4, citrus ? 8 : fuji ? 9 : 8, 5, -1, seed);
+  const bc = barkCols(tc);
+  if (fuji) { limb(px, bc, FAX - 1, FAY - 8, FAX - 12, FAY - 15, 3, 1); limb(px, bc, FAX + 1, FAY - 8, FAX + 12, FAY - 16, 3, 1); }
   else if (!citrus) {
-    branch(px, tc, FAX, FAY - th + 2, FAX - cw * 0.55, ccy + 3, 2.4, 1); branch(px, tc, FAX, FAY - th + 2, FAX + cw * 0.55, ccy + 3, 2.4, 1);
-    branch(px, tc, FAX, FAY - th, FAX - 2, ccy - 3, 2, 1);
+    limb(px, bc, FAX, FAY - th, FAX - cw * 0.55, ccy + 3, 3, 1); limb(px, bc, FAX, FAY - th, FAX + cw * 0.55, ccy + 3, 3, 1);
+    limb(px, bc, FAX, FAY - th, FAX - 2, ccy - 3, 2, 1);
   }
   const blossomOn = bloom && !fruit;
-  let main = blossomOn ? c0 : lc;
-  if (citrus) main = sh(lc, -0.2);
-  const n = citrus ? 12 : 11;
-  crown(px, rnd, FAX, ccy, cw, ch, n, citrus ? 8.2 : yae ? 7.0 : 7.4, main);
+  const gcs = blossomOn ? [sh(c0, -0.42), sh(c0, -0.22), c0, c1, sh(c1, 0.22)] : citrus ? ramp(sh(lc, -0.2)) : leafRamp;
+  const r0 = citrus ? 9 : momo ? 7.6 : yae ? 8 : 8.4;
+  // 房の配置: 外周に 9 個 + 中心 + 上
+  const blobs: [number, number, number, number][] = [];
+  const nb = 9;
+  for (let i = 0; i < nb; i++) {
+    const a = (i / nb) * Math.PI * 2 + 0.3;
+    blobs.push([Math.cos(a) * cw * 0.62, Math.sin(a) * ch * 0.6, r0 * (0.95 + rnd() * 0.25), r0 * 0.82 * (0.95 + rnd() * 0.25)]);
+  }
+  blobs.push([0, 0, r0 * 1.5, r0 * 1.15], [-cw * 0.2, -ch * 0.45, r0 * 1.15, r0 * 0.95], [cw * 0.2, -ch * 0.4, r0 * 1.1, r0 * 0.9]);
+  blobs.sort((a, b) => (b[1] - a[1]) + (b[0] - a[0]) * 0.1);       // 下→上の順に塗る (上の房が手前)
+  blobs.forEach(([dx, dy, rx, ry], i) => mass(px, FAX - 1 + dx, ccy + dy, rx, ry, gcs, {
+    seed: seed + i * 13, tone: dy < -ch * 0.4 ? 0.1 : dy > ch * 0.25 ? -0.2 : -0.04,
+    accent: blossomOn ? [sh(lc, 0.12), sh(lc, -0.08), '#ffffff'] : undefined, rate: blossomOn ? (nashi ? 0.1 : 0.09) : 0,
+  }));
   if (blossomOn) {
-    // 花の房: 明るい点と影の点をちりばめる
-    treeFlower(px, rnd, FAX - 2, ccy - 1, cw * 0.95, ch * 0.9, nashi ? 70 : yae ? 60 : 85, c0, c1, yae ? 2.0 : nashi ? 1.5 : 1.3, !yae);
-    if (nashi) for (let k = 0; k < 16; k++) px.rect('#e86a6a', FAX - 14 + rnd() * 28, ccy - 10 + rnd() * 18, 0.5, 0.5);
-    if (momo) for (let k = 0; k < 24; k++) leaf(px, '#6aa44a', FAX - 12 + rnd() * 24, ccy - 14 + rnd() * 26, rnd() > 0.5 ? 2.6 : -2.6, -1.4, 0.9);
-    // 散る花びら
-    for (let k = 0; k < 7; k++) px.rect(c1, FAX - 22 + rnd() * 44, ccy + ch - 2 + rnd() * 8, 0.6, 0.5);
+    treeFlowers(px, rnd, FAX - 2, ccy - 1, cw * 0.95, ch * 0.9, nashi ? 70 : yae ? 54 : 80, c0, c1, yae ? 3 : 2);
+    if (nashi) for (let k = 0; k < 14; k++) dot(px, '#e86a6a', FAX - 14 + rnd() * 28, ccy - 10 + rnd() * 18, 1, 1);
+    if (momo) for (let k = 0; k < 24; k++) leaf(px, '#6aa44a', FAX - 14 + rnd() * 28, ccy - 16 + rnd() * 30, rnd() > 0.5 ? 3 : -3, -2);
+    for (let k = 0; k < 8; k++) dot(px, c1, FAX - 22 + rnd() * 44, ccy + ch - 1 + rnd() * 6, 1, 1);        // 散る花びら
   } else {
-    speckle(px, rnd, FAX - 1, ccy - 1, cw * 0.95, ch * 0.9, 110, [sh(main, -0.32), sh(main, -0.14), main, sh(main, 0.2), sh(main, 0.34)], 0.6);
-    if (citrus) {
-      // つやのある葉の照り
-      for (let k = 0; k < 30; k++) px.rect(sh(main, 0.42), FAX - cw * 0.8 + rnd() * cw * 1.5, ccy - ch * 0.8 + rnd() * ch * 1.2, 0.5, 0.5);
-    }
+    // 葉の細かな房で輪郭をざらつかせ、ツヤの点を足す
+    for (let k = 0; k < 44; k++) { const a = rnd() * Math.PI * 2, rr = 0.85 + rnd() * 0.25; const x = FAX - 1 + Math.cos(a) * cw * rr, y = ccy + Math.sin(a) * ch * rr * 0.95; dot(px, a > Math.PI ? gcs[3] : gcs[1 + (k % 2)], x, y, 2, 1); dot(px, gcs[2], x + 1, y - 1, 1, 1); }
+    if (citrus) for (let k = 0; k < 26; k++) dot(px, sh(lc, 0.42), FAX - cw * 0.8 + rnd() * cw * 1.5, ccy - ch * 0.8 + rnd() * ch * 1.2, 1, 1);
   }
   if (fruit && bloom) {
-    const r = name === 'ナツミカン' ? 1.9 : name === 'ユズ' ? 1.7 : name === 'スダチ' ? 1.0 : apple ? 1.6 : 1.5;
-    const cnt = name === 'スダチ' ? 24 : name === 'ナツミカン' ? 12 : 18;
+    const r = name === 'スダチ' ? 2 : 3;
+    const cnt = name === 'スダチ' ? 24 : name === 'ナツミカン' ? 11 : 17;
     for (let k = 0; k < cnt; k++) {
       const a = Math.PI * 0.05 + rnd() * Math.PI * 1.1, rr = 0.35 + rnd() * 0.62;
-      const x = FAX + Math.cos(a) * cw * 0.9 * rr * (rnd() > 0.5 ? 1 : -1), y = ccy - 1 + Math.sin(a) * ch * 0.8 * rr * (rnd() > 0.3 ? 1 : -0.7);
-      px.blob(c0, x, y, r, r, { dark: -0.28, light: 0.2 });
-      px.rect(c1, x - r * 0.55, y - r * 0.6, 0.5, 0.5);
-      if (apple) { px.rect('#4a3a24', x - 0.1, y - r - 0.3, 0.5, 0.8); }
+      const x = R(FAX + Math.cos(a) * cw * 0.9 * rr * (rnd() > 0.5 ? 1 : -1)), y = R(ccy - 1 + Math.sin(a) * ch * 0.8 * rr * (rnd() > 0.3 ? 1 : -0.7));
+      dot(px, sh(c0, -0.3), x, y, r, r); dot(px, c0, x, y, r - 1, r - 1); dot(px, c1, x, y, 1, 1);
+      if (r > 2) dot(px, sh(c0, -0.5), x + r - 1, y + r - 1, 1, 1);
+      if (apple) dot(px, '#4a3a24', x + 1, y - 1, 1, 1);
     }
   }
-  void barkD;
 }
 
 /* ───────── 畑 ───────── */
 function drawField(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
   const [c0, c1, lc] = s.c;
-  const tea = has(s.f, 'tea'), rape = has(s.f, 'rape'), soba = has(s.f, 'soba');
+  const tea = has(s.f, 'tea'), rape = has(s.f, 'rape');
   if (tea) {
     // 畝の丸い茶畑。手前ほど大きく明るい
     for (let r = 0; r < 4; r++) {
-      const y = FAY - 3 - r * 4.4, sc = 1 - r * 0.12;
-      px.rect(sh('#6a4a30', -0.05 * r), FAX - 31 + r * 3, y + 1.6, 62 - r * 6, 1.2);
+      const y = FAY - 4 - r * 5, w = 66 - r * 6, x0 = FAX - w / 2;
+      px.g.globalAlpha = 0.5; dot(px, '#2a1c10', x0, y + 2, w, 2); px.g.globalAlpha = 1;
       const cnt = 5 - (r > 2 ? 1 : 0);
       for (let i = 0; i < cnt; i++) {
-        const w = (62 - r * 6) / cnt, x = FAX - 31 + r * 3 + i * w + w / 2;
-        px.blob(lc, x, y - 0.6, w * 0.58, 2.8 * sc + 0.8, { dark: -0.26, light: 0.22 });
-        px.blob(c0, x - 1, y - 1.5, w * 0.42, 1.8 * sc, { dark: -0.12, light: 0.2 });
-        for (let k = 0; k < 8; k++) px.rect(sh(c1, 0.1), x - w * 0.4 + rnd() * w * 0.8, y - 3.2 + rnd() * 2.2, 0.5, 0.5);
+        const bw = w / cnt, x = x0 + i * bw + bw / 2;
+        mass(px, x, y - 1, bw * 0.56, 3.6 - r * 0.2, ramp(lc), { seed: 40 + i + r * 7, tone: 0.06, jag: 0.2 });
       }
     }
     return;
   }
-  // 菜の花・そば: 一面にならぶ茎の先に小さな花がびっしり
-  px.g.globalAlpha = 0.5; px.rect('#4a3a24', FAX - 31, FAY - 1, 62, 1.5); px.g.globalAlpha = 1;
-  for (let r = 0; r < 5; r++) {
-    const y = FAY - 1 - r * 3.2, dens = 30 - r * 3, scale = 1 - r * 0.09;
+  // 菜の花・そば: 一面に茎と葉がしげり、その先に小さな花がびっしり
+  px.g.globalAlpha = 0.4; dot(px, '#2a1c10', FAX - 33, FAY - 1, 66, 2); px.g.globalAlpha = 1;
+  const lcs = [sh(lc, -0.4), sh(lc, -0.2), lc, sh(lc, 0.2)];
+  for (let r = 4; r >= 0; r--) {                      // 奥から手前へ
+    const y = FAY - 1 - r * 3, dens = 30 - r * 2, scale = 1 - r * 0.07;
+    mass(px, FAX, y - 2, 33 - r, 3, lcs, { seed: 90 + r, tone: -0.1 + (4 - r) * 0.04, jag: 0.35 });
     for (let k = 0; k < dens; k++) {
-      const x = FAX - 30 + (k + rnd() * 0.9) * (60 / dens);
-      const h = ((rape ? 9.0 : 7.6) + rnd() * 3.4) * scale;
-      px.line(soba ? '#b8704a' : sh(lc, -0.1), x, y + 0.6, x + (rnd() - 0.5) * 1.0, y - h, 0.5);
-      if (k % 2 === 0) leaf(px, sh(lc, 0.1 - r * 0.03), x, y - 0.8, rnd() > 0.5 ? 2.2 : -2.2, -1.2, 0.7);
+      const x = R(FAX - 32 + (k + rnd() * 0.9) * (64 / dens));
+      const h = R(((rape ? 10 : 8.4) + rnd() * 5) * scale);
+      for (let j = 0; j < h; j++) dot(px, j % 3 === 0 ? lcs[3] : lcs[1], x, y - j, 1, 1);
       if (bloom) {
-        const hy = y - h - 0.3;
-        if (rape) { for (let j = 0; j < 5; j++) px.rect(j % 2 ? c1 : c0, x - 1.1 + (j % 3) * 0.8, hy - 0.8 + (j > 2 ? 0.8 : 0) - (j === 1 ? 0.5 : 0), 0.9, 0.9); }
-        else { px.blob(c0, x, hy, 1.4, 1.2, { dark: -0.14, light: 0.1 }); px.rect(c1, x - 0.7, hy - 0.8, 0.6, 0.5); px.rect('#e8a0a0', x + 0.6, hy + 0.4, 0.5, 0.5); px.blob(c0, x + 1.2, hy + 1.2, 1.0, 0.9, { dark: -0.14 }); }
+        const hy = y - h - 1;
+        if (rape) { dot(px, c0, x - 1, hy, 3, 2); dot(px, c1, x - 1, hy - 1, 2, 1); dot(px, sh(c0, -0.3), x + 1, hy + 1, 1, 1); if (k % 3 === 0) dot(px, c0, x + 1, hy - 2, 2, 2); }
+        else { dot(px, c0, x - 1, hy - 1, 3, 2); dot(px, c1, x - 1, hy - 1, 1, 1); dot(px, '#e8a0a0', x + 1, hy + 1, 1, 1); if (k % 3 === 0) dot(px, c0, x - 2, hy + 1, 2, 2); }
       }
     }
   }
@@ -468,33 +561,31 @@ function drawField(px: Px, s: PlantSpec, rnd: Rnd, bloom: boolean) {
 /* ───────── 公開 API ───────── */
 export function plantBox(s: PlantSpec): { w: number; h: number } {
   switch (s.tpl) {
-    case 'spike': return { w: 44, h: 30 };
-    case 'bloom': return { w: 28, h: 32 };
-    case 'cluster': return { w: 40, h: 28 };
-    case 'tree': return has(s.f, 'grape') ? { w: 54, h: 38 } : { w: 46, h: 46 };
-    case 'field': return { w: 56, h: 22 };
+    case 'spike': return { w: 50, h: 32 };
+    case 'bloom': return { w: 30, h: 36 };
+    case 'cluster': return { w: 46, h: 36 };
+    case 'tree': return has(s.f, 'grape') ? { w: 58, h: 46 } : { w: 52, h: 54 };
+    case 'field': return { w: 62, h: 22 };
   }
 }
 
 export interface PlantArt { cv: HTMLCanvasElement; ax: number; ay: number }
 
+/** 1 ドット = 論理 1px で 1x に描いて Scale2x した S 倍密度のキャンバス (論理 FW×FH、接地点 = (FAX, FAY)) */
 export function bakePlant(s: PlantSpec, col: Col, bloom: boolean, seed = 7): PlantArt {
-  const cv = document.createElement('canvas');
-  cv.width = FW * S; cv.height = FH * S;
-  const g = cv.getContext('2d')!;
+  const c1 = document.createElement('canvas');
+  c1.width = FW; c1.height = FH;
+  const g = c1.getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingEnabled = false;
-  g.scale(S, S);
-  const px = new Px(g, col);
+  const px = new Px(g, col, 1);
   let h = 0; for (const ch of s.name) h = (h * 31 + ch.charCodeAt(0)) | 0;
   const rnd = mulberry32(h ^ seed);
   switch (s.tpl) {
     case 'bloom': drawBloom(px, s, rnd, bloom); break;
     case 'spike': drawSpike(px, s, rnd, bloom); break;
     case 'cluster': drawShrub(px, s, rnd, bloom); break;
-    case 'tree': drawTree(px, s, rnd, bloom, 0); break;
+    case 'tree': drawTree(px, s, rnd, bloom); break;
     case 'field': drawField(px, s, rnd, bloom); break;
   }
-  return { cv, ax: FAX, ay: FAY };
+  return { cv: scale2x(c1), ax: FAX, ay: FAY };
 }
-
-export type { Ctx };

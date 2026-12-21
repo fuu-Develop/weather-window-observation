@@ -1,35 +1,26 @@
 import { CreatureSpec } from '../data/prefectureData';
-import { drawCreature as drawLegacy, creatureBox as legacyBox, Pose } from './localart';
-import { drawMammal, mammalSize, isMammal } from './mammals';
-import { S, scale2x } from './hires';
+import { bakeMammal, mammalSize, isMammal, MAM_AX, MAM_AY, MAM_W, MAM_H } from './mammals';
+import { bakeBird, birdSize, BIRD_AX, BIRD_AY, BIRD_W, BIRD_H } from './birds';
 import { Col } from './px';
-
-/** 小さな鳥・水鳥・海鳥を拡大して見やすくする倍率 */
-export const LEGACY_K = 1.5;
+import type { Pose } from './localart';
 
 export function creatureBox(s: CreatureSpec): { w: number; h: number } {
-  if (isMammal(s)) return mammalSize(s);
-  const b = legacyBox(s);
-  if (s.tpl === 'shade') return { w: b.w * 1.3, h: b.h * 1.3 };
-  return { w: Math.round(b.w * LEGACY_K), h: Math.round(b.h * LEGACY_K) };
+  return isMammal(s) ? mammalSize(s) : birdSize(s);
 }
 
 /**
- * 生き物を S 倍密度の g (論理座標で scale 済み) に描く。 (x, y) = 接地点。
- * 哺乳類は専用の高精細ドット絵、鳥などは 1x で描いて Scale2x → 拡大。
+ * 生き物を S 倍密度の g (論理座標で scale 済み) に描く。(x, y) = 接地点。
+ * 1 ドット = 論理 1px で描き、Scale2x で 2x にした絵を整数倍のまま貼る (拡大縮小はしない)。
  */
-export function renderCreature(g: CanvasRenderingContext2D, col: Col, s: CreatureSpec, x: number, y: number, p: Pose) {
-  if (isMammal(s)) { drawMammal(g, col, s, x, y, p); return; }
-  const k = s.tpl === 'shade' ? 1.3 : LEGACY_K;
-  const W = 64, H = 54, ax = 32, ay = s.tpl === 'seabird' ? 27 : 44;
-  const t1 = document.createElement('canvas'); t1.width = W; t1.height = H;
-  const tg = t1.getContext('2d')!;
-  tg.imageSmoothingEnabled = false;
-  drawLegacy(tg, col, s, ax, ay, p);
-  const big = scale2x(t1);
+/** far: 壁の上など遠くにいる小鳥は、手前のスズメより少し小さく (遠近) */
+export const FAR_K = 0.8;
+export function renderCreature(g: CanvasRenderingContext2D, col: Col, s: CreatureSpec, x: number, y: number, p: Pose, k = 1) {
+  const m = isMammal(s);
+  const cv = m ? bakeMammal(col, s, p) : bakeBird(col, s, p, k);
+  const ax = m ? MAM_AX : BIRD_AX, w = m ? MAM_W : BIRD_W, h = m ? MAM_H : BIRD_H;
+  const ay = m ? MAM_AY : s.tpl === 'seabird' ? 28 : BIRD_AY;
   g.save();
-  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-  g.drawImage(big, x - ax * k, y - ay * k, W * k, H * k);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(cv, Math.round(x * 2) / 2 - ax, Math.round(y * 2) / 2 - ay, w, h);
   g.restore();
 }
-void S;

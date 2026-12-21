@@ -6,6 +6,7 @@
 import { Px, Ctx, Col, sh, thickLine } from './px';
 import { CreatureSpec } from '../data/prefectureData';
 import { hash } from '../util';
+import { dotBake } from './dot';
 
 export interface Pose { dir: 1 | -1; t: number; moving: boolean; act: number }
 
@@ -116,8 +117,7 @@ function rabbit(px: Px, p: Pose, s: CreatureSpec) {
   eye(px, hx + 2.6, hy - 0.6, 1.0, '#7a1c2c'); px.rect('#fff2f2', hx + 2.6, hy - 1.0, 0.5, 0.5);
   px.rect('#e898a8', hx + 6.4, hy + 0.6, 0.9, 0.9);
   px.rect('#d8a0aa', hx + 6.0, hy + 1.6, 0.5, 0.5);
-  px.line(sh(cb, -0.38), hx + 5.2, hy + 1.2, hx + 8.8, hy + 0.2, 0.25);
-  px.line(sh(cb, -0.38), hx + 5.2, hy + 1.6, hx + 8.8, hy + 2.2, 0.25);
+  px.rect(sh(cb, -0.2), hx + 7.2, hy + 0.2, 1, 1); px.rect(sh(cb, -0.2), hx + 7.2, hy + 2.2, 1, 1);
   void cn;
 }
 
@@ -174,7 +174,7 @@ function akabeko(px: Px, p: Pose, s: CreatureSpec) {
   px.blob(body, -5.2, -10.8, 4.6, 5.0, { dark: -0.2 });
   // 背の黒い模様と白い丸
   for (let k = 0; k < 3; k++) px.poly(ck, [[-5.4 + k * 3.6, -16.2], [-3.4 + k * 3.6, -16.4], [-3.0 + k * 3.6, -13.6], [-5.0 + k * 3.6, -13.4]]);
-  for (let k = 0; k < 3; k++) { px.ell(cw, -4.6 + k * 4.2, -9.4, 1.6, 1.6); px.ell(cr, -4.6 + k * 4.2, -9.4, 0.8, 0.8); }
+  for (let k = 0; k < 3; k++) { px.ell(sh(cw, -0.1), -4.6 + k * 4.2, -9.2, 1.7, 1.7); px.ell(cw, -4.8 + k * 4.2, -9.6, 1.2, 1.2); }
   leg2(6.6, body); leg2(-4.6, body);
   // くびふり: 首の台と大きな頭
   px.poly(sh(body, -0.12), [[5.2, -16.4], [9.4, -15.4], [9.6, -9.2], [5.6, -8.4]]);
@@ -185,8 +185,7 @@ function akabeko(px: Px, p: Pose, s: CreatureSpec) {
   px.blob(ck, hx - 5.6, hy - 1.4, 1.2, 1.9, { dark: -0.1 });                                    // 黒い耳
   // 大きな丸い目
   px.ell('#ffffff', hx - 1.6, hy - 1.6, 1.7, 1.9); px.ell('#ffffff', hx + 2.6, hy - 1.8, 1.7, 1.9);
-  px.ell(ck, hx - 1.2, hy - 1.4, 0.9, 1.1); px.ell(ck, hx + 3.0, hy - 1.6, 0.9, 1.1);
-  px.rect('#ffffff', hx - 1.4, hy - 1.9, 0.5, 0.5); px.rect('#ffffff', hx + 2.8, hy - 2.1, 0.5, 0.5);
+  px.rect(ck, hx - 1.2, hy - 1.4, 1, 1); px.rect(ck, hx + 3.0, hy - 1.6, 1, 1);
   // 鼻づら
   px.blob('#f6e8c8', hx + 5.0, hy + 2.2, 2.8, 2.5, { dark: -0.2 });
   px.rect(ck, hx + 4.8, hy + 1.6, 0.5, 0.9); px.rect(ck, hx + 6.0, hy + 1.8, 0.5, 0.9);
@@ -384,12 +383,9 @@ export function mammalSize(s: CreatureSpec): { w: number; h: number } {
 }
 export const isMammal = (s: CreatureSpec) => s.tpl === 'walker';
 
-/** g: 論理座標で scale 済みのコンテキスト。(x, y) = 接地面の中央 */
-export function drawMammal(g: Ctx, col: Col, s: CreatureSpec, x: number, y: number, p: Pose) {
-  g.save();
-  g.translate(Math.round(x * 2) / 2, Math.round(y * 2) / 2);
-  if (p.dir < 0) g.scale(-1, 1);
-  const px = new Px(g, col);
+export const MAM_W = 72, MAM_H = 58, MAM_AX = 36, MAM_AY = 49;
+
+function paintMammal(px: Px, s: CreatureSpec, p: Pose) {
   const f = s.f;
   if (has(f, 'deer')) deer(px, p, s);
   else if (has(f, 'rabbit')) rabbit(px, p, s);
@@ -400,5 +396,9 @@ export function drawMammal(g: Ctx, col: Col, s: CreatureSpec, x: number, y: numb
   else if (has(f, 'monkey')) monkey(px, p, s);
   else if (has(f, 'cat')) cat(px, p, s);
   else dog(px, p, s);
-  g.restore();
+}
+
+/** 1 ドット = 論理 1px で描いて Scale2x した S 密度キャンバス (論理 MAM_W×MAM_H) */
+export function bakeMammal(col: Col, s: CreatureSpec, p: Pose): HTMLCanvasElement {
+  return dotBake({ w: MAM_W, h: MAM_H, ax: MAM_AX, ay: MAM_AY, flip: p.dir < 0, fn: (px) => paintMammal(px, s, p) }, col);
 }
