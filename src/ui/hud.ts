@@ -2,6 +2,7 @@ import { ICON, UI_ICON } from '../gfx/sprites';
 import { spriteToCanvas, Sprite } from '../gfx/sprite';
 import { BAND_LABEL, WEATHER_LABEL, WeatherKind, World } from '../types';
 import { moonIcon } from '../gfx/moonicon';
+import { crispCanvas } from '../gfx/crisp';
 import { fmtMinutes } from '../util';
 
 export interface HudCallbacks {
@@ -37,7 +38,7 @@ export interface HudInfo {
   moonPhase: number;
 }
 
-const icon = (s: Sprite, scale = 2) => spriteToCanvas(s, scale);
+const icon = (s: Sprite, scale = 2) => crispCanvas(spriteToCanvas(s, scale), s.w * scale, s.h * scale);
 
 export function createHud(root: HTMLElement, cb: HudCallbacks) {
   root.innerHTML = `

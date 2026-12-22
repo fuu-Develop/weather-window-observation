@@ -1,8 +1,10 @@
 /** 月齢に合わせた小さな月アイコン (HUD・時間ごとの予報用)。phase: 0=新月 … 0.5=満月 */
 export function moonIcon(phase: number, scale = 2, size = 12): HTMLCanvasElement {
-  const px = size * scale;
+  const dpr = window.devicePixelRatio || 1;
+  const px = Math.round(size * scale * dpr);   // 端末の画素に合わせた密度で描く
   const cv = document.createElement('canvas');
   cv.width = cv.height = px;
+  cv.style.width = cv.style.height = `${px / dpr}px`;
   const g = cv.getContext('2d')!;
   const R = px * 0.4;
   const waxing = phase < 0.5;

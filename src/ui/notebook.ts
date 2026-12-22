@@ -1,6 +1,7 @@
 import { SPECIES, Species } from '../data/species';
 import { SaveData, LocalDiscovery } from '../storage';
 import { speciesIcon, crispK } from '../gfx/icons';
+import { crispCanvas } from '../gfx/crisp';
 import { PREFECTURES, Prefecture, LocalPart, PART_LABEL } from '../data/prefectureData';
 import { localIcon } from '../gfx/localicons';
 
@@ -56,9 +57,7 @@ export function createNotebook(root: HTMLElement, getSave: () => SaveData, getPr
       ico.className = 'nb-ico';
       const art = speciesIcon(s.id, d ? undefined : '#4a3626');
       const kk = crispK(art.w, art.h, 104, 104, 4);
-      art.cv.style.width = `${Math.round(art.w * kk)}px`; art.cv.style.height = `${Math.round(art.h * kk)}px`;
-      art.cv.dataset.k = String(kk); art.cv.dataset.w = String(art.w); art.cv.dataset.h = String(art.h);
-      ico.appendChild(art.cv);
+      ico.appendChild(crispCanvas(art.cv, art.w * kk, art.h * kk));
       const txt = document.createElement('div');
       txt.className = 'nb-txt';
       if (d) {
@@ -85,11 +84,10 @@ export function createNotebook(root: HTMLElement, getSave: () => SaveData, getPr
     const spec = part === 'landmark' ? p.landmarks.map((l) => l.name).join('・') : part === 'creature' ? p.creature.name : p.plant.name;
     const note = part === 'landmark' ? p.landmarks[0].note : part === 'creature' ? p.creature.note : p.plant.note;
     const ic = localIcon(p, part, d ? undefined : '#4a3626');
+    const k = crispK(ic.w, ic.h, 96, 72, 4);
     const box = document.createElement('div');
     box.className = 'nb-sico';
-    const k = crispK(ic.w, ic.h, 96, 72, 4);
-    ic.cv.style.width = `${Math.round(ic.w * k)}px`; ic.cv.style.height = `${Math.round(ic.h * k)}px`;
-    box.appendChild(ic.cv);
+    box.appendChild(crispCanvas(ic.cv, ic.w * k, ic.h * k));
     const t = document.createElement('div');
     t.className = 'nb-stxt';
     if (d) {

@@ -13,6 +13,7 @@ import { Discovery, LocalDiscovery, applyBackup, cachedPlaceName, countRecords, 
 import { AmbientAudio } from './audio';
 import { createHud } from './ui/hud';
 import { createNotebook, localCounts } from './ui/notebook';
+import { createBlitter } from './gfx/crisp';
 import { pad2 } from './util';
 import { applyPreview, readPreview } from './preview';
 import { makePolaroid, showSnapshot } from './ui/snapshot';
@@ -234,18 +235,26 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', () => void loadWeather());
 
-/* ───────── 描画サイズ (整数倍でドット感を保つ) ───────── */
+/* ───────── 描画サイズ (ドットの形を保ったまま画面いっぱいに) ───────── */
+const blit = createBlitter();
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   const sw = window.innerWidth * dpr, sh = window.innerHeight * dpr;
-  // 内部は S 倍密度。表示は内部ピクセルの整数倍 (縮小時のみ滑らかに縮める)
   const BWp = BW * S, BHp = BH * S;
-  // PC では窓いっぱいまで拡大 (整数倍でないときはなめらかに補間してドットの太さムラを防ぐ)
+  // PC では窓いっぱいまで拡大。整数倍に近ければぴったり合わせ、半端な倍率は blit がドットの形を保って拡大する
   // スマホ縦画面は左右の余白をほとんど詰めて、窓を画面幅いっぱいに広げる
   const narrow = window.innerWidth <= 720 && window.innerHeight > window.innerWidth;
-  const s = Math.min(sw / BWp, sh / BHp) * (narrow ? 0.995 : 0.94);
+  const fit = Math.min(sw / BWp, sh / BHp);
+  let s = fit * (narrow ? 0.995 : 0.94);
+  const whole = Math.round(s);
+  if (whole >= 1 && whole <= fit && Math.abs(whole - s) / s < 0.04) s = whole;
   canvas.width = Math.round(BWp * s); canvas.height = Math.round(BHp * s);
   canvas.style.width = `${canvas.width / dpr}px`; canvas.style.height = `${canvas.height / dpr}px`;
+  // 中央寄せで半画素ずれるとにじむので、端末の画素にそろえる
+  canvas.style.translate = 'none';
+  const r = canvas.getBoundingClientRect();
+  const snap = (v: number) => Math.round(v * dpr) / dpr - v;
+  canvas.style.translate = `${snap(r.left)}px ${snap(r.top)}px`;
   // 窓の下の余白に置くミニ予報カードの位置 (縦画面のスマホ用)
   const cvBottom = (window.innerHeight + canvas.height / dpr) / 2;
   document.documentElement.style.setProperty('--cv-bottom', `${cvBottom}px`);
@@ -332,9 +341,7 @@ function loop(now: number) {
   world = calcWorld();
   const f = scene.frame(world, dt, new Date(), currentPref());
   scene.render(f);
-  ctx.imageSmoothingEnabled = canvas.width !== scene.buf.width * Math.round(canvas.width / scene.buf.width);
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(scene.buf, 0, 0, canvas.width, canvas.height);
+  blit(ctx, scene.buf, canvas.width, canvas.height);
 
   hudT += dt; audT += dt;
   if (hudT > 0.5) {
