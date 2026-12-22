@@ -14,10 +14,10 @@ export interface HudCallbacks {
   onResetNotebook(): void;
   onSnapshot(): void;
   onToggleUv(on: boolean): void;
-  /** 図鑑データのバックアップ文字列 */
+  /** 図鑑データのバックアップ文字列 (メモリ上のデータからその場で作る) */
   onExportBackup(): string;
   /** バックアップ文字列を読む。読めなければ null。now/next はいまの記録数と復元後の記録数 */
-  onReadBackup(text: string): { now: number; next: number; apply(): void } | null;
+  onReadBackup(text: string): { now: number; next: number; /** 反映はすぐ。端末に保存できたかを返す */ apply(): Promise<boolean> } | null;
 }
 
 /** 紫外線指数の目安 (WHO / 気象庁の区分) */
@@ -45,6 +45,24 @@ export interface HudInfo {
 }
 
 const icon = (s: Sprite, scale = 2) => crispCanvas(spriteToCanvas(s, scale), s.w * scale, s.h * scale);
+
+/** クリップボードにコピーする。タップの処理の中から直接 (何も待たずに) 呼ぶこと */
+function copyText(text: string): Promise<boolean> {
+  const byCommand = () => {
+    const t = document.createElement('textarea');
+    t.value = text; t.readOnly = true;
+    t.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px;';   // 16px 未満だと iOS が拡大する
+    document.body.appendChild(t);
+    try { t.focus({ preventScroll: true }); t.select(); t.setSelectionRange(0, text.length); return document.execCommand('copy'); }
+    catch { return false; }
+    finally { t.remove(); }
+  };
+  try {
+    const writing = navigator.clipboard.writeText(text).then(() => true);
+    const late = new Promise<boolean>((_, rej) => setTimeout(() => rej(new Error('clipboard timeout')), 1500));   // 返事が来ないブラウザ対策
+    return Promise.race([writing, late]).catch(byCommand);
+  } catch { return Promise.resolve(byCommand()); }   // navigator.clipboard が無い
+}
 
 export function createHud(root: HTMLElement, cb: HudCallbacks) {
   root.innerHTML = `
@@ -79,12 +97,22 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
         </div>
         <div class="s-backup">
           <h5>図鑑データのバックアップ</h5>
-          <textarea class="bk-text" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="バックアップの文字列" placeholder="復元する文字列をここに貼り付け"></textarea>
-          <div class="bk-btns">
-            <button class="txt-btn bk-copy">コピーする</button>
-            <button class="txt-btn bk-restore">復元する</button>
+          <button type="button" class="txt-btn bk-copy">図鑑データをコピーする</button>
+          <div class="bk-manual" hidden>
+            <p class="s-note">下の文字列を長押しして「すべてを選択」→「コピー」してください。</p>
+            <textarea class="bk-out" rows="3" readonly aria-label="コピーする文字列"></textarea>
           </div>
-          <p class="bk-msg" role="status" hidden></p>
+          <p class="bk-msg bk-copymsg" role="status" hidden></p>
+          <textarea class="bk-text" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="復元する文字列" placeholder="復元する文字列をここに貼り付け"></textarea>
+          <button type="button" class="txt-btn bk-restore">復元する</button>
+          <div class="bk-confirm" hidden>
+            <p class="bk-ask"></p>
+            <div class="bk-btns">
+              <button type="button" class="txt-btn bk-yes">置き換える</button>
+              <button type="button" class="txt-btn bk-no">やめる</button>
+            </div>
+          </div>
+          <p class="bk-msg bk-restmsg" role="status" hidden></p>
           <p class="s-note">iPhone では、Safari とホーム画面のアイコンで記録が別々になることがあります。「コピーする」→ もう一方で貼り付けて「復元する」と引き継げます。</p>
         </div>
         <p class="s-note">天気は Open-Meteo、地名は BigDataCloud から取得しています。位置情報はこの端末の外へ保存されません。</p>
@@ -120,27 +148,48 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
   $('.s-refresh').addEventListener('click', () => cb.onRefreshWeather());
   const uvSw = $<HTMLInputElement>('.s-uv');
   uvSw.addEventListener('change', () => cb.onToggleUv(uvSw.checked));
-  const bkText = $<HTMLTextAreaElement>('.bk-text'), bkMsg = $('.bk-msg');
-  const bkSay = (m: string, bad = false) => { bkMsg.hidden = false; bkMsg.textContent = m; bkMsg.classList.toggle('bad', bad); };
-  $('.bk-copy').addEventListener('click', async () => {
+  /* 図鑑データのバックアップ */
+  const bkSay = (el: HTMLElement, m: string, bad = false) => {
+    el.hidden = !m; el.textContent = m; el.classList.toggle('bad', bad);
+    if (m) el.scrollIntoView({ block: 'nearest' });
+  };
+  const copyMsg = $('.bk-copymsg'), manual = $('.bk-manual'), bkOut = $<HTMLTextAreaElement>('.bk-out');
+  $('.bk-copy').addEventListener('click', () => {
+    // iOS は「タップした直後」しかコピーを許さないので、ここから copyText を呼ぶまで何も待たない
     const code = cb.onExportBackup();
-    bkText.value = code;
-    let ok = false;
-    try { await navigator.clipboard.writeText(code); ok = true; } catch { /* 下の方法へ */ }
-    if (!ok) {
-      try { bkText.focus(); bkText.select(); bkText.setSelectionRange(0, code.length); ok = document.execCommand('copy'); } catch { /* ignore */ }
-    }
-    bkSay(ok ? 'コピーしました' : '自動コピーできませんでした。上の文字列を長押し/選択してコピーしてください', !ok);
+    const copying = copyText(code);
+    manual.hidden = true; bkSay(copyMsg, '');
+    void copying.then((ok) => {
+      if (ok) { bkSay(copyMsg, 'コピーしました'); return; }
+      bkOut.value = code; manual.hidden = false;
+      bkSay(copyMsg, '自動でコピーできませんでした。上の文字列を手動でコピーしてください', true);
+    });
   });
-  $('.bk-restore').addEventListener('click', () => {
-    const t = bkText.value.trim();
-    if (!t) { bkSay('復元する文字列を貼り付けてください', true); return; }
-    const bk = cb.onReadBackup(t);
-    if (!bk) { bkSay('読み取れませんでした。コピーした文字列を、最初から最後までそのまま貼り付けてください', true); return; }
-    if (!confirm(`いまの図鑑（${bk.now}件）を、バックアップの図鑑（${bk.next}件）で置き換えます。よろしいですか？`)) return;
-    bk.apply();
-    bkText.value = '';
-    bkSay(`復元しました（${bk.next}件）`);
+  bkOut.addEventListener('focus', () => { bkOut.select(); bkOut.setSelectionRange(0, bkOut.value.length); });
+
+  const bkText = $<HTMLTextAreaElement>('.bk-text'), restMsg = $('.bk-restmsg');
+  const bkConfirm = $('.bk-confirm'), bkRestore = $<HTMLButtonElement>('.bk-restore');
+  let ready: ReturnType<HudCallbacks['onReadBackup']> = null;
+  const endConfirm = () => { ready = null; bkConfirm.hidden = true; bkRestore.hidden = false; };
+  bkText.addEventListener('input', () => { endConfirm(); bkSay(restMsg, ''); });
+  bkRestore.addEventListener('click', () => {
+    if (!bkText.value.trim()) { bkSay(restMsg, '復元する文字列を貼り付けてください', true); return; }
+    ready = cb.onReadBackup(bkText.value);
+    if (!ready) { bkSay(restMsg, 'データ形式が正しくありません。文字列が途中で切れていないか確かめて、もう一度コピーして貼り付けてください', true); return; }
+    // confirm() はアプリ内ブラウザなどで出ずに「いいえ」扱いになることがあるので、画面の中でたずねる
+    bkSay(restMsg, '');
+    $('.bk-ask').textContent = `いまの図鑑（${ready.now}件）を、バックアップの図鑑（${ready.next}件）で置き換えます。よろしいですか？`;
+    bkConfirm.hidden = false; bkRestore.hidden = true;
+    bkText.blur();
+    bkConfirm.scrollIntoView({ block: 'nearest' });
+  });
+  $('.bk-no').addEventListener('click', endConfirm);
+  $('.bk-yes').addEventListener('click', () => {
+    if (!ready) return;
+    const { next } = ready, saving = ready.apply();
+    endConfirm(); bkText.value = '';
+    bkSay(restMsg, `復元しました（${next}件）`);
+    void saving.then((ok) => { if (!ok) bkSay(restMsg, '画面には復元しましたが、この端末に保存できませんでした。プライベートブラウズや空き容量を確かめてください', true); });
   });
   $('.s-reset').addEventListener('click', () => { if (confirm('図鑑の記録をすべて消去します。よろしいですか？')) cb.onResetNotebook(); });
 

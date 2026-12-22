@@ -87,7 +87,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 
 .pop { position: absolute; top: 48px; right: 0; width: 290px; background: var(--panel); border: 2px solid var(--panel-line); border-radius: 6px; padding: 12px 14px; backdrop-filter: blur(6px); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
 .pop[hidden] { display: none; }
-.pop.settings { max-height: calc(100dvh - 72px); overflow-y: auto; overscroll-behavior: contain; }
+.pop.settings { max-height: calc(100vh - 72px); max-height: calc(100dvh - 72px); overflow-y: auto; overscroll-behavior: contain; }
 .pop h4 { margin: 0 0 8px; font-weight: normal; font-size: 14px; color: var(--accent); }
 .s-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; margin: 3px 0; }
 .s-k { color: var(--ink-dim); white-space: nowrap; }
@@ -101,7 +101,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .s-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .s-backup { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--panel-line); }
 .s-backup h5 { margin: 0 0 6px; font-size: 11px; font-weight: normal; color: var(--ink-dim); letter-spacing: 0.06em; }
-.bk-text { width: 100%; box-sizing: border-box; resize: none; font-size: 16px; line-height: 1.3; padding: 5px 6px; color: var(--ink); background: rgba(0, 0, 0, 0.25); border: 1px solid var(--panel-line); border-radius: 3px; font-family: ui-monospace, monospace; word-break: break-all; }
+.s-backup > .txt-btn { display: block; width: 100%; text-align: center; }
+.s-backup [hidden] { display: none; }
+.s-backup .bk-text { margin: 12px 0 6px; }
+.bk-manual .s-note { margin: 8px 0 4px; }
+.bk-ask { margin: 0; font-size: 12px; line-height: 1.5; color: var(--accent); }
+.bk-text, .bk-out { display: block; width: 100%; box-sizing: border-box; resize: none; font-size: 16px; line-height: 1.3; padding: 5px 6px; color: var(--ink); background: rgba(0, 0, 0, 0.25); border: 1px solid var(--panel-line); border-radius: 3px; font-family: ui-monospace, monospace; word-break: break-all; }
 .bk-btns { display: flex; gap: 6px; margin-top: 6px; }
 .bk-btns .txt-btn { flex: 1; text-align: center; }
 @media (pointer: coarse) { .settings .txt-btn { min-height: 40px; } }

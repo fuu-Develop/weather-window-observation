@@ -56,7 +56,12 @@ const hud = createHud(hudRoot, {
     if (!d) return null;
     return {
       now: countRecords(save), next: countRecords(d),
-      apply: () => { applyBackup(save, d); afterSaveReplaced(); if (save.soundOn !== soundOn) void setSound(save.soundOn); },
+      apply: () => {
+        const saved = applyBackup(save, d);
+        afterSaveReplaced();
+        if (save.soundOn !== soundOn) void setSound(save.soundOn);
+        return saved;
+      },
     };
   },
   onResetNotebook: () => { resetRecords(save); refreshBadge(); notebook.refresh(); hud.toast('図鑑をリセットしました'); },

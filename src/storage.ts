@@ -98,6 +98,8 @@ const DB_NAME = 'madobe-mirror', STORE = 'kv', IDB_KEY = 'save';
 /** IndexedDB で 1 回だけ操作する。使えない・失敗したときは例外 (「空だった」と「読めなかった」を区別するため) */
 function idbRun<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((res, rej) => {
+    // iOS では返事が来ないまま止まることがあるので、待ちすぎない
+    setTimeout(() => rej(new Error('IndexedDB timeout')), 4000);
     const open = indexedDB.open(DB_NAME, 1);
     open.onupgradeneeded = () => { open.result.createObjectStore(STORE); };
     open.onerror = () => rej(open.error);
@@ -160,13 +162,16 @@ export const countRecords = (d: SaveData) => Object.keys(d.discovered).length
  */
 export async function syncFromMirror(save: SaveData): Promise<boolean> {
   let raw: unknown;
-  try { raw = await idbRun('readonly', (s) => s.get(IDB_KEY)); }
-  catch { return false; }   // 読めなかったときは、残っているかもしれない写しに触らない
+  for (let i = 0; ; i++) {
+    try { raw = await idbRun('readonly', (s) => s.get(IDB_KEY)); break; }
+    catch { if (i >= 2) return false; }   // 何度か試しても読めないときは、残っているかもしれない写しに触らない
+    await new Promise((r) => setTimeout(r, 1500));
+  }
   const saved = parseSave(typeof raw === 'string' ? raw : null);
   let restored = false;
   if (saved) {
     restored = absorb(save, saved) && countRecords(save) > 0;
-    if (startedEmpty) { save.soundOn = saved.soundOn; save.volume = saved.volume; save.showUv ??= saved.showUv; save.lastGeo ??= saved.lastGeo; }
+    if (startedEmpty && (save.epoch ?? 0) <= (saved.epoch ?? 0)) { save.soundOn = saved.soundOn; save.volume = saved.volume; save.showUv ??= saved.showUv; save.lastGeo ??= saved.lastGeo; }
   }
   mirrorReady = true;
   writeSave(save);
@@ -204,21 +209,50 @@ export function exportBackup(d: SaveData): string {
   return BACKUP_PREFIX + toB64(JSON.stringify({ discovered, local, soundOn, volume, showUv }));
 }
 
-/** バックアップ文字列を読む。形式が違えば null。(素の JSON も受け付ける) */
-export function parseBackup(text: string): SaveData | null {
-  const t = text.trim().replace(/\s+/g, '');
-  try {
-    const json = t.startsWith(BACKUP_PREFIX) ? fromB64(t.slice(BACKUP_PREFIX.length)) : text.trim().startsWith('{') ? text.trim() : fromB64(t);
-    return parseSave(json);
-  } catch { return null; }
+/** 文章の中から最初の {...} を取り出す (前後に余計な文字が付いていても読めるように)。閉じていなければ null */
+function cutJson(s: string): string | null {
+  const from = s.indexOf('{');
+  if (from < 0) return null;
+  let depth = 0, quoted = false;
+  for (let i = from; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return s.slice(from, i + 1);
+  }
+  return null;
+}
+function readB64(s: string): SaveData | null {
+  let body = /^[A-Za-z0-9+/]*/.exec(s)![0];
+  if (body.length % 4 === 1) body = body.slice(0, -1);
+  try { return parseSave(cutJson(fromB64(body))); } catch { return null; }
 }
 
-/** 復元: 図鑑と設定を置き換えて localStorage と IndexedDB の両方に書く (現在地はこの端末のものを残す) */
-export function applyBackup(save: SaveData, data: SaveData) {
+/**
+ * バックアップ文字列を読む。形式が違えば null。
+ * 改行・空白・見えない文字が混ざったり、前後に文章が付いたり、二重に貼り付けられていても読む。素の JSON も受け付ける
+ */
+export function parseBackup(text: string): SaveData | null {
+  const clean = text.replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, '').trim();
+  const joined = clean.replace(/\s+/g, '');
+  const chunks = joined.split(BACKUP_PREFIX);
+  for (let i = chunks.length - 1; i >= 1; i--) { const d = readB64(chunks[i]); if (d) return d; }
+  return parseSave(cutJson(clean)) ?? parseSave(cutJson(clean.replace(/[\r\n]+/g, ''))) ?? readB64(joined);
+}
+
+/**
+ * 復元: 図鑑と設定を置き換えて localStorage と IndexedDB の両方に書く (現在地はこの端末のものを残す)。
+ * save はその場で書き換わる。戻り値は、どちらかに実際に保存できたか
+ */
+export async function applyBackup(save: SaveData, data: SaveData): Promise<boolean> {
   const { discovered, local, soundOn, volume } = data;
   Object.assign(save, { discovered, local, soundOn, volume, epoch: Date.now() });
   if (data.showUv !== undefined) save.showUv = data.showUv;   // 古いバックアップには無いので、そのときは今の設定のまま
+  mirrorReady = true;   // 本人が置き換えると決めたので、起動時の突き合わせを待たずに書く
   writeSave(save);
+  if (readLocal()?.epoch === save.epoch) return true;
+  try { await idbRun('readwrite', (s) => s.put(JSON.stringify(save), IDB_KEY)); return true; } catch { return false; }
 }
 
 export interface GeoName { city: string; prefName: string; prefCode: number | null; country: string }
