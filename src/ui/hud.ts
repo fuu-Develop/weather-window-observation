@@ -13,10 +13,16 @@ export interface HudCallbacks {
   onRefreshWeather(): void;
   onResetNotebook(): void;
   onSnapshot(): void;
+  onToggleUv(on: boolean): void;
   /** 図鑑データのバックアップ文字列 */
   onExportBackup(): string;
   /** バックアップ文字列を読む。読めなければ null。now/next はいまの記録数と復元後の記録数 */
   onReadBackup(text: string): { now: number; next: number; apply(): void } | null;
+}
+
+/** 紫外線指数の目安 (WHO / 気象庁の区分) */
+export function uvLabel(uv: number): string {
+  return uv <= 2 ? '弱い' : uv <= 5 ? '中程度' : uv <= 7 ? '強い' : uv <= 10 ? '非常に強い' : '極端';
 }
 
 /** 時間ごとの予報 1 コマ (表示用) */
@@ -45,7 +51,7 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
     <div class="hud-tl" aria-live="polite">
       <div class="h-place"><span class="h-pref"></span><span class="h-name">…</span></div>
       <div class="h-clock"><span class="h-time">--:--</span><span class="h-band"></span></div>
-      <div class="h-wx" role="button" tabindex="0" title="タップで今後24時間の天気"><span class="h-wicon"></span><span class="h-wlabel"></span><span class="h-temp"></span><span class="h-hum"></span><span class="h-pres"></span><span class="h-wind"></span><span class="h-chev">▾</span></div>
+      <div class="h-wx" role="button" tabindex="0" title="タップで今後24時間の天気"><span class="h-wicon"></span><span class="h-wlabel"></span><span class="h-temp"></span><span class="h-hum"></span><span class="h-pres"></span><span class="h-wind"></span><span class="h-uv" hidden></span><span class="h-chev">▾</span></div>
       <div class="hourly hr-pc" aria-label="今後24時間の天気"></div>
       <div class="h-status"></div>
       <button class="h-locbtn" hidden>📍 位置情報を許可して現在の空を見る</button>
@@ -65,6 +71,7 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
         <div class="s-row"><span class="s-k">座標</span><span class="s-v s-coord">-</span></div>
         <div class="s-row"><span class="s-k">天気データ</span><span class="s-v s-wx">-</span></div>
         <div class="s-row"><span class="s-k">日の出/日の入</span><span class="s-v s-sun">-</span></div>
+        <label class="s-toggle"><span>紫外線（UV）を表示</span><input type="checkbox" role="switch" class="s-uv" /></label>
         <div class="s-actions">
           <button class="txt-btn s-relocate">位置情報を再取得</button>
           <button class="txt-btn s-refresh">天気を今すぐ更新</button>
@@ -111,6 +118,8 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
   $('.s-relocate').addEventListener('click', () => cb.onRelocate());
   $('.h-locbtn').addEventListener('click', () => cb.onRelocate());
   $('.s-refresh').addEventListener('click', () => cb.onRefreshWeather());
+  const uvSw = $<HTMLInputElement>('.s-uv');
+  uvSw.addEventListener('change', () => cb.onToggleUv(uvSw.checked));
   const bkText = $<HTMLTextAreaElement>('.bk-text'), bkMsg = $('.bk-msg');
   const bkSay = (m: string, bad = false) => { bkMsg.hidden = false; bkMsg.textContent = m; bkMsg.classList.toggle('bad', bad); };
   $('.bk-copy').addEventListener('click', async () => {
@@ -172,6 +181,15 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
       const useMoon = info.night && w.kind === 'clear';
       const ik = useMoon ? `moon${Math.round(info.moonPhase * 30)}` : w.kind;
       if (lastIcon !== ik) { lastIcon = ik; $('.h-wicon').replaceChildren(useMoon ? moonIcon(info.moonPhase, 2) : icon(ICON[w.kind])); }
+    },
+    /** 紫外線指数。OFF のとき・値が無い (NaN) ときは出さない。0 はラベルなしの薄い色 */
+    setUv(on: boolean, uv: number) {
+      uvSw.checked = on;
+      const el = $('.h-uv'), v = Math.max(0, Math.round(uv));
+      el.hidden = !on || !Number.isFinite(uv);
+      if (el.hidden) return;
+      el.textContent = v === 0 ? 'UV 0' : `UV ${v}（${uvLabel(v)}）`;
+      el.classList.toggle('zero', v === 0);
     },
     /** スマホ縦画面の窓の下に出すミニ天気予報 (PC では CSS で非表示) */
     setForecast(f: { tmax: number; tmin: number; pop: number; sunrise: number; sunset: number; ready: boolean }) {

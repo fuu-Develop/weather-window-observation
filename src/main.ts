@@ -49,6 +49,7 @@ const hud = createHud(hudRoot, {
   onRelocate: () => void locate(true),
   onRefreshWeather: () => void loadWeather(true),
   onSnapshot: () => void takeSnapshot(),
+  onToggleUv: (on) => { save.showUv = on; writeSave(save); updateUv(); },
   onExportBackup: () => exportBackup(save),
   onReadBackup: (text) => {
     const d = parseBackup(text);
@@ -66,7 +67,7 @@ const notebook = createNotebook(document.body, () => save, currentPref);
 function afterSaveReplaced() {
   audio.setVolume(save.volume);
   hud.setSound(soundOn, save.volume);
-  refreshBadge(); notebook.refresh();
+  refreshBadge(); notebook.refresh(); updateUv();
 }
 // 保存の二重化 (localStorage + IndexedDB): 起動時に自動復元・ミラー、永続ストレージのお願い
 requestPersistentStorage();
@@ -207,6 +208,11 @@ async function takeSnapshot() {
   }
 }
 
+/** 紫外線指数。更新が長く止まっているときは、昼の値が夜まで残らないように隠す */
+function updateUv() {
+  const fresh = Date.now() - live.fetchedAt < 90 * 60 * 1000;
+  hud.setUv(save.showUv !== false, fresh ? live.uvIndex : NaN);
+}
 function updateForecast() {
   updateHourly(true);
   hud.setForecast({ tmax: live.tmax, tmin: live.tmin, pop: live.pop, sunrise: live.sunrise, sunset: live.sunset, ready: live.fetchedAt > 0 });
@@ -355,6 +361,7 @@ function loop(now: number) {
       status: !navigator.onLine ? 'オフライン: 最後に取得した天気を表示中' : place.source === 'default' && located ? statusMsg || '横浜の空を表示中' : statusMsg,
     });
     updateSettingsInfo();
+    updateUv();
   }
   if (audT > 0.25) { audT = 0; audio.update(world, scene.vis, scene.sky.night); }
 }

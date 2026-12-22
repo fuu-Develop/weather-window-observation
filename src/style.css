@@ -57,6 +57,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .h-time { font-size: 30px; letter-spacing: 0.04em; line-height: 1; }
 .h-band { font-size: 13px; color: var(--ink-dim); }
 .h-wx { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-dim); flex-wrap: wrap; }
+.h-wx > span { white-space: nowrap; }
+.h-uv { margin-right: -0.4em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 5px rgba(10, 6, 3, 0.75), 0 0 10px rgba(10, 6, 3, 0.5); } /* 全角かっこの右の余白ぶん詰める */
+@media (min-width: 721px) { .h-uv:not(.zero) { color: var(--ink); } } /* PC では明るい空に重なるため */
+.h-uv.zero { opacity: 0.55; margin-right: 0; }
+.h-uv[hidden] { display: none; }
 .h-wicon canvas { display: block; }
 .h-status { font-size: 11px; color: rgba(246, 234, 210, 0.55); }
 
@@ -87,6 +92,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .s-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; margin: 3px 0; }
 .s-k { color: var(--ink-dim); white-space: nowrap; }
 .s-v { text-align: right; word-break: break-all; }
+.s-toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 4px 0; font-size: 12px; cursor: pointer; }
+.s-toggle input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 0; cursor: pointer; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--panel-line); border-radius: 3px; transition: background 0.15s; }
+.s-toggle input::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; background: var(--ink-dim); border-radius: 2px; transition: transform 0.15s; }
+.s-toggle input:checked { background: rgba(255, 210, 138, 0.35); border-color: var(--accent); }
+.s-toggle input:checked::after { transform: translateX(16px); background: var(--accent); }
+@media (pointer: coarse) { .s-toggle { min-height: 40px; } }
 .s-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .s-backup { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--panel-line); }
 .s-backup h5 { margin: 0 0 6px; font-size: 11px; font-weight: normal; color: var(--ink-dim); letter-spacing: 0.06em; }

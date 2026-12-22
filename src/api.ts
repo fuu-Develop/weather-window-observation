@@ -41,7 +41,7 @@ export async function fetchWeather(lat: number, lon: number): Promise<LiveWeathe
   const url =
     'https://api.open-meteo.com/v1/forecast' +
     `?latitude=${lat}&longitude=${lon}` +
-    '&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code,is_day,snowfall' +
+    '&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,weather_code,is_day,snowfall,uv_index' +
     '&hourly=weather_code,temperature_2m,precipitation_probability,is_day' +
     '&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&wind_speed_unit=ms&forecast_days=2';
   const j = await fetchJson(url);
@@ -56,7 +56,7 @@ export async function fetchWeather(lat: number, lon: number): Promise<LiveWeathe
   return {
     kind: cls.kind, code: c.weather_code, intensity: cls.intensity, cloud: cls.cloud,
     temp: c.temperature_2m, humidity: c.relative_humidity_2m, pressure: c.surface_pressure,
-    wind: c.wind_speed_10m, snowfall,
+    wind: c.wind_speed_10m, snowfall, uvIndex: num(c.uv_index),
     sunrise: Number.isFinite(sunrise) ? sunrise : 6 * 60,
     sunset: Number.isFinite(sunset) ? sunset : 18 * 60,
     utcOffset: j.utc_offset_seconds ?? 0,

@@ -25,6 +25,8 @@ export interface SaveData {
   local: LocalSave;
   soundOn: boolean;
   volume: number;
+  /** 紫外線指数を表示するか。未設定は表示する */
+  showUv?: boolean;
   lastGeo?: { lat: number; lon: number };
   /** 図鑑をリセット / バックアップから復元した時刻。古い写しと突き合わせたとき、消した記録が復活しないようにする印 */
   epoch?: number;
@@ -67,6 +69,7 @@ function parseSave(raw: string | null): SaveData | null {
     }
     out.soundOn = j.soundOn === true;
     out.volume = Math.min(1, Math.max(0, num(j.volume, out.volume)));
+    if (typeof j.showUv === 'boolean') out.showUv = j.showUv;
     if (isObj(j.lastGeo) && typeof j.lastGeo.lat === 'number' && typeof j.lastGeo.lon === 'number') out.lastGeo = { lat: j.lastGeo.lat, lon: j.lastGeo.lon };
     if (num(j.epoch, 0) > 0) out.epoch = j.epoch as number;
     return out;
@@ -163,7 +166,7 @@ export async function syncFromMirror(save: SaveData): Promise<boolean> {
   let restored = false;
   if (saved) {
     restored = absorb(save, saved) && countRecords(save) > 0;
-    if (startedEmpty) { save.soundOn = saved.soundOn; save.volume = saved.volume; save.lastGeo ??= saved.lastGeo; }
+    if (startedEmpty) { save.soundOn = saved.soundOn; save.volume = saved.volume; save.showUv ??= saved.showUv; save.lastGeo ??= saved.lastGeo; }
   }
   mirrorReady = true;
   writeSave(save);
@@ -197,8 +200,8 @@ const fromB64 = (s: string) => { const t = atob(s); const b = new Uint8Array(t.l
 
 /** 図鑑・設定を 1 本の文字列にする (現在地の座標は含めない) */
 export function exportBackup(d: SaveData): string {
-  const { discovered, local, soundOn, volume } = d;
-  return BACKUP_PREFIX + toB64(JSON.stringify({ discovered, local, soundOn, volume }));
+  const { discovered, local, soundOn, volume, showUv } = d;
+  return BACKUP_PREFIX + toB64(JSON.stringify({ discovered, local, soundOn, volume, showUv }));
 }
 
 /** バックアップ文字列を読む。形式が違えば null。(素の JSON も受け付ける) */
@@ -214,6 +217,7 @@ export function parseBackup(text: string): SaveData | null {
 export function applyBackup(save: SaveData, data: SaveData) {
   const { discovered, local, soundOn, volume } = data;
   Object.assign(save, { discovered, local, soundOn, volume, epoch: Date.now() });
+  if (data.showUv !== undefined) save.showUv = data.showUv;   // 古いバックアップには無いので、そのときは今の設定のまま
   writeSave(save);
 }
 

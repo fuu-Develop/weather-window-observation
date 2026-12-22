@@ -31,6 +31,8 @@ export interface LiveWeather {
   wind: number;      // m/s
   /** 降雪量 cm/h (Open-Meteo の current.snowfall。無ければ 0) */
   snowfall: number;
+  /** 紫外線指数 (Open-Meteo の current.uv_index)。取得できなければ NaN */
+  uvIndex: number;
   sunrise: number;   // 現地の 0:00 からの分
   sunset: number;
   utcOffset: number; // 秒

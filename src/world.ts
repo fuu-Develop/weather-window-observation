@@ -20,7 +20,7 @@ export function classifyWeather(code: number): { kind: WeatherKind; intensity: n
 
 export const DEFAULT_LIVE: LiveWeather = {
   kind: 'clear', code: 0, intensity: 0, cloud: 0.1, temp: 18, humidity: 55, pressure: 1013,
-  wind: 2, snowfall: 0, sunrise: 6 * 60, sunset: 18 * 60, utcOffset: 9 * 3600, tmax: NaN, tmin: NaN, pop: NaN, hourly: [], fetchedAt: 0, offline: true,
+  wind: 2, snowfall: 0, uvIndex: NaN, sunrise: 6 * 60, sunset: 18 * 60, utcOffset: 9 * 3600, tmax: NaN, tmin: NaN, pop: NaN, hourly: [], fetchedAt: 0, offline: true,
 };
 
 export function bandOf(min: number, sunrise: number, sunset: number): TimeBand {
