@@ -38,9 +38,9 @@ export const SPECIES: Species[] = [
     cond: (w) => dry(w) && w.band === 'night',
   },
   {
-    id: 'snail', name: 'カタツムリ', where: 'ガラス', tier: '常連',
-    hint: '雨の日の昼〜夕方、ガラスをゆっくり這っていく。',
-    desc: '雨粒の道をたどって、ガラスの上をのんびり散歩。通ったあとにきらりと跡が残る。',
+    id: 'snail', name: 'カタツムリ', where: '塀の上', tier: '常連',
+    hint: '雨の日の昼〜夕方、塀の上をゆっくり這っていく。',
+    desc: '雨にぬれた塀の上を、のんびり散歩。通ったあとにきらりと跡が残る。',
     cond: (w) => wet(w) && (w.band === 'day' || w.band === 'evening'),
   },
   {
