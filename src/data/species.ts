@@ -74,7 +74,7 @@ export const SPECIES: Species[] = [
     cond: (w) => w.pressure <= 1005 && w.band === 'night',
   },
   {
-    id: 'rainbow_butterfly', name: '虹の蝶', where: '窓辺の鉢植え', tier: 'レア',
+    id: 'rainbow_butterfly', name: '虹の蝶', where: '窓辺', tier: 'レア',
     hint: '湿度65%以上の、晴れた昼。雨上がりのような日に。',
     desc: '雨上がりの空気に溶けた虹のかけらが、蝶のかたちになった。羽ばたくたび、色が移ろう。',
     cond: (w) => w.kind === 'clear' && w.humidity >= 65 && w.band === 'day',

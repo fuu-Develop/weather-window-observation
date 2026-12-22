@@ -187,6 +187,18 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .nb-tab small { margin-left: 8px; font-size: 11px; opacity: 0.75; }
 .nb-tab.on { background: rgba(255, 248, 230, 0.8); border-color: var(--brown); font-weight: bold; }
 .nb-tab:hover:not(.on) { background: rgba(74, 54, 38, 0.2); }
+/* スマホ: 見出し・数・タブの文字が途中で折り返さない大きさにする */
+@media (max-width: 720px) {
+  .nb-book header { padding: 14px 14px 4px; gap: 10px; }
+  .nb-book h2 { font-size: 20px; letter-spacing: 0.04em; white-space: nowrap; }
+  .nb-count { font-size: 13px; padding: 1px 8px; white-space: nowrap; }
+  .nb-close { flex: none; }
+  .nb-tabs { padding: 8px 12px 0; }
+  .nb-tab { flex: 1; padding: 6px 4px; font-size: 12px; letter-spacing: 0; white-space: nowrap; }
+  .nb-tab small { display: block; margin: 1px 0 0; }
+  .nb-lead { margin: 6px 14px 8px; }
+}
+@media (max-width: 350px) { .nb-book header { gap: 6px; } .nb-book h2 { font-size: 17px; letter-spacing: 0; } .nb-count { font-size: 12px; padding: 1px 6px; } }
 .nb-grid.local { display: block; }
 .nb-region { margin: 14px 0 8px; font-weight: normal; font-size: 15px; letter-spacing: 0.3em; color: var(--brown); border-bottom: 2px solid rgba(74, 54, 38, 0.35); padding-bottom: 2px; }
 .nb-region:first-child { margin-top: 2px; }
