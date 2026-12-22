@@ -26,6 +26,8 @@ export interface SaveData {
   soundOn: boolean;
   volume: number;
   lastGeo?: { lat: number; lon: number };
+  /** 図鑑をリセット / バックアップから復元した時刻。古い写しと突き合わせたとき、消した記録が復活しないようにする印 */
+  epoch?: number;
 }
 
 // 保存キーは旧名称のまま (変更すると既存ユーザーの図鑑が消えるため)
@@ -33,127 +35,159 @@ const KEY = 'madobe-save-v1';
 
 const emptySave = (): SaveData => ({ discovered: {}, local: {}, soundOn: false, volume: 0.6 });
 
-export function loadSave(): SaveData {
-  const base = emptySave();
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return { ...base, ...JSON.parse(raw) };
-  } catch { /* ignore */ }
-  return base;
+/* ───────── 読み込みと検査 ───────── */
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 80) : '');
+const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const PARTS: LocalPart[] = ['landmark', 'creature', 'plant'];
+
+/** 1 件の記録。日時が読めないものは壊れているとみなして捨てる (図鑑の表示が止まらないように) */
+function cleanRecord(v: unknown): LocalDiscovery | null {
+  if (!isObj(v) || !str(v.date)) return null;
+  return { ts: num(v.ts, 0), date: str(v.date), place: str(v.place), weather: str(v.weather), temp: num(v.temp, 0) };
 }
 
-/** localStorage に書き、同じ内容を IndexedDB にもミラーする (iOS が localStorage だけ消してしまうことがあるため) */
+/** 保存データとして読める形か確認し、知っている項目だけを取り出す。形が違えば null */
+function parseSave(raw: string | null): SaveData | null {
+  if (!raw) return null;
+  try {
+    const j: unknown = JSON.parse(raw);
+    if (!isObj(j) || !isObj(j.discovered) || (j.local != null && !isObj(j.local))) return null;
+    const out = emptySave();
+    for (const [id, v] of Object.entries(j.discovered)) {
+      const r = /^[a-z][\w-]*$/i.test(id) ? cleanRecord(v) : null;
+      if (r) out.discovered[id as SpeciesId] = { id: id as SpeciesId, ...r };
+    }
+    for (const [code, parts] of Object.entries(j.local ?? {})) {
+      if (!/^\d{1,2}$/.test(code) || !isObj(parts)) continue;
+      for (const part of PARTS) {
+        const r = cleanRecord(parts[part]);
+        if (r) (out.local[code] ??= {})[part] = r;
+      }
+    }
+    out.soundOn = j.soundOn === true;
+    out.volume = Math.min(1, Math.max(0, num(j.volume, out.volume)));
+    if (isObj(j.lastGeo) && typeof j.lastGeo.lat === 'number' && typeof j.lastGeo.lon === 'number') out.lastGeo = { lat: j.lastGeo.lat, lon: j.lastGeo.lon };
+    if (num(j.epoch, 0) > 0) out.epoch = j.epoch as number;
+    return out;
+  } catch { return null; }
+}
+
+const readLocal = () => { try { return parseSave(localStorage.getItem(KEY)); } catch { return null; } };
+
+let startedEmpty = false;   // 起動した瞬間に localStorage が空だったか (その後の書き込みに影響されないよう覚えておく)
+export function loadSave(): SaveData {
+  const d = readLocal();
+  startedEmpty = !d;
+  return d ?? emptySave();
+}
+
+/** localStorage に書き、同じ内容を IndexedDB にもミラーする (片方だけ消えても戻せるように) */
 export function writeSave(d: SaveData) {
-  try { localStorage.setItem(KEY, JSON.stringify(d)); } catch { /* ignore */ }
-  void idbPut(JSON.stringify(d));
+  const json = JSON.stringify(d);
+  try { localStorage.setItem(KEY, json); } catch { /* ignore */ }
+  mirror(json);
 }
 
 /* ───────── IndexedDB ミラー ───────── */
 const DB_NAME = 'madobe-mirror', STORE = 'kv', IDB_KEY = 'save';
 
-function idbOpen(): Promise<IDBDatabase | null> {
-  return new Promise((res) => {
-    try {
-      if (typeof indexedDB === 'undefined') return res(null);
-      const rq = indexedDB.open(DB_NAME, 1);
-      rq.onupgradeneeded = () => { rq.result.createObjectStore(STORE); };
-      rq.onsuccess = () => res(rq.result);
-      rq.onerror = () => res(null);
-      rq.onblocked = () => res(null);
-    } catch { res(null); }
-  });
-}
-async function idbGet(): Promise<string | null> {
-  const db = await idbOpen();
-  if (!db) return null;
-  return new Promise((res) => {
-    try {
-      const rq = db.transaction(STORE, 'readonly').objectStore(STORE).get(IDB_KEY);
-      rq.onsuccess = () => { db.close(); res(typeof rq.result === 'string' ? rq.result : null); };
-      rq.onerror = () => { db.close(); res(null); };
-    } catch { res(null); }
-  });
-}
-async function idbPut(json: string): Promise<boolean> {
-  const db = await idbOpen();
-  if (!db) return false;
-  return new Promise((res) => {
-    try {
-      const tx = db.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(json, IDB_KEY);
-      tx.oncomplete = () => { db.close(); res(true); };
-      tx.onerror = tx.onabort = () => { db.close(); res(false); };
-    } catch { res(false); }
+/** IndexedDB で 1 回だけ操作する。使えない・失敗したときは例外 (「空だった」と「読めなかった」を区別するため) */
+function idbRun<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return new Promise((res, rej) => {
+    const open = indexedDB.open(DB_NAME, 1);
+    open.onupgradeneeded = () => { open.result.createObjectStore(STORE); };
+    open.onerror = () => rej(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction(STORE, mode);
+        const rq = op(tx.objectStore(STORE));
+        tx.oncomplete = () => { db.close(); res(rq.result); };
+        tx.onabort = () => { db.close(); rej(tx.error); };
+      } catch (e) { db.close(); rej(e); }
+    };
   });
 }
 
-/** 保存データとして読める形か確認して取り出す */
-function parseSave(raw: string | null): SaveData | null {
-  if (!raw) return null;
-  try {
-    const j = JSON.parse(raw);
-    if (!j || typeof j !== 'object' || typeof j.discovered !== 'object' || j.discovered === null || Array.isArray(j.discovered)) return null;
-    if (j.local != null && (typeof j.local !== 'object' || Array.isArray(j.local))) return null;
-    return { ...emptySave(), ...j, local: j.local ?? {} };
-  } catch { return null; }
+// 起動時の突き合わせが済むまでは書かない (残っていた記録を、空のデータで上書きしてしまわないように)
+let mirrorReady = false, mirrorBusy = false;
+let pending: string | null = null;
+/** 書き込みは 1 つずつ。待っている間に何度変わっても、最後の内容だけを書く */
+function mirror(json: string) {
+  pending = json;
+  if (mirrorReady && !mirrorBusy) void flushMirror();
 }
-
-/** 2 つの記録を足し合わせる (同じ項目は、先に見つけた方=ts が小さい方を残す) */
-function mergeSaves(a: SaveData, b: SaveData): SaveData {
-  const out: SaveData = { ...b, ...a, discovered: { ...b.discovered }, local: {} };
-  for (const [k, v] of Object.entries(a.discovered)) {
-    const cur = (out.discovered as Record<string, Discovery>)[k];
-    if (!cur || (v as Discovery).ts < cur.ts) (out.discovered as Record<string, Discovery>)[k] = v as Discovery;
+async function flushMirror() {
+  mirrorBusy = true;
+  while (pending !== null) {
+    const json = pending; pending = null;
+    try { await idbRun('readwrite', (s) => s.put(json, IDB_KEY)); } catch { /* localStorage 側には保存済み */ }
   }
-  for (const src of [b.local, a.local]) {
-    for (const [pref, parts] of Object.entries(src ?? {})) {
-      const dst = (out.local[pref] ??= {});
-      for (const [part, v] of Object.entries(parts ?? {})) {
-        const cur = (dst as Record<string, LocalDiscovery>)[part];
-        if (!cur || (v as LocalDiscovery).ts < cur.ts) (dst as Record<string, LocalDiscovery>)[part] = v as LocalDiscovery;
-      }
-    }
-  }
-  return out;
+  mirrorBusy = false;
 }
 
-const countOf = (d: SaveData) => Object.keys(d.discovered).length + Object.values(d.local ?? {}).reduce((n, p) => n + Object.keys(p ?? {}).length, 0);
+/* ───────── 突き合わせ ───────── */
+const older = <T extends LocalDiscovery>(a: T | undefined, b: T | undefined) => (!a ? b : !b ? a : b.ts < a.ts ? b : a);
 
 /**
- * 起動時の自動復元。localStorage が空でも IndexedDB に残っていれば戻し、
- * IndexedDB が空なら localStorage の内容を書き込む。どちらにもある場合は足し合わせて両方へ揃える。
- * save は参照を保ったまま中身を書き換える。何か戻したら true。
+ * 別の写し (IndexedDB や別のタブ) の図鑑を save に取り込む。
+ * 新しくリセット/復元された側があればそちらに従い、同じなら足し合わせる (同じ項目は先に見つけた方)。変化があれば true
+ */
+function absorb(save: SaveData, other: SaveData): boolean {
+  const before = JSON.stringify([save.discovered, save.local]);
+  const mine = save.epoch ?? 0, theirs = other.epoch ?? 0;
+  if (theirs > mine) { save.discovered = other.discovered; save.local = other.local; save.epoch = other.epoch; }
+  else if (theirs === mine) {
+    for (const id of Object.keys(other.discovered) as SpeciesId[]) save.discovered[id] = older(save.discovered[id], other.discovered[id]);
+    for (const [code, parts] of Object.entries(other.local)) {
+      const dst = (save.local[code] ??= {});
+      for (const part of PARTS) { const r = older(dst[part], parts[part]); if (r) dst[part] = r; }
+    }
+  }
+  return JSON.stringify([save.discovered, save.local]) !== before;
+}
+
+export const countRecords = (d: SaveData) => Object.keys(d.discovered).length
+  + Object.values(d.local).reduce((n, p) => n + Object.keys(p).length, 0);
+
+/**
+ * 起動時の自動復元。localStorage が消えていても IndexedDB に残っていれば戻し、
+ * IndexedDB が空なら localStorage の内容を写す。save は同じオブジェクトのまま書き換える。記録が戻ったら true。
  */
 export async function syncFromMirror(save: SaveData): Promise<boolean> {
+  let raw: unknown;
+  try { raw = await idbRun('readonly', (s) => s.get(IDB_KEY)); }
+  catch { return false; }   // 読めなかったときは、残っているかもしれない写しに触らない
+  const saved = parseSave(typeof raw === 'string' ? raw : null);
   let restored = false;
-  const before = countOf(save);
-  try {
-    const fromIdb = parseSave(await idbGet());
-    let fromLs: SaveData | null = null;
-    try { fromLs = parseSave(localStorage.getItem(KEY)); } catch { /* ignore */ }
-    const lsEmpty = !fromLs;
-    if (fromIdb) {
-      const merged = mergeSaves(save, fromIdb);
-      if (countOf(merged) > countOf(save) || lsEmpty) {
-        // localStorage が消えていた場合は設定 (音量など) も戻す
-        const base = lsEmpty ? { ...merged, soundOn: fromIdb.soundOn, volume: fromIdb.volume } : merged;
-        replaceSave(save, base);
-        restored = countOf(base) > before;
-      }
-    }
-    writeSave(save);   // 両方を同じ内容にそろえる (IndexedDB が空ならここで初回ミラー)
-  } catch { /* ignore */ }
+  if (saved) {
+    restored = absorb(save, saved) && countRecords(save) > 0;
+    if (startedEmpty) { save.soundOn = saved.soundOn; save.volume = saved.volume; save.lastGeo ??= saved.lastGeo; }
+  }
+  mirrorReady = true;
+  writeSave(save);
   return restored;
 }
 
-function replaceSave(target: SaveData, src: SaveData) {
-  for (const k of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[k];
-  Object.assign(target, src);
+/** 別のタブで図鑑が更新されたら取り込む (古い内容のまま上書きして、発見を消してしまわないように) */
+export function watchOtherTabs(save: SaveData, onChange: () => void) {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY) return;
+    const other = parseSave(e.newValue);
+    if (other && absorb(save, other)) onChange();
+  });
+}
+
+/** 図鑑をすべて消す */
+export function resetRecords(save: SaveData) {
+  save.discovered = {}; save.local = {}; save.epoch = Date.now();
+  writeSave(save);
 }
 
 /** OS による自動消去を避けるよう、永続ストレージをお願いする (非対応・拒否・エラーは無視) */
 export function requestPersistentStorage() {
-  try { void navigator.storage?.persist?.().catch(() => {}); } catch { /* ignore */ }
+  try { navigator.storage?.persist?.()?.catch(() => {}); } catch { /* ignore */ }
 }
 
 /* ───────── バックアップ (書き出し / 復元) ───────── */
@@ -176,11 +210,11 @@ export function parseBackup(text: string): SaveData | null {
   } catch { return null; }
 }
 
-/** 復元: 中身を置き換えて localStorage と IndexedDB の両方に書く */
-export function applyBackup(target: SaveData, data: SaveData) {
-  const keepGeo = target.lastGeo;
-  replaceSave(target, { ...emptySave(), ...data, lastGeo: keepGeo });
-  writeSave(target);
+/** 復元: 図鑑と設定を置き換えて localStorage と IndexedDB の両方に書く (現在地はこの端末のものを残す) */
+export function applyBackup(save: SaveData, data: SaveData) {
+  const { discovered, local, soundOn, volume } = data;
+  Object.assign(save, { discovered, local, soundOn, volume, epoch: Date.now() });
+  writeSave(save);
 }
 
 export interface GeoName { city: string; prefName: string; prefCode: number | null; country: string }

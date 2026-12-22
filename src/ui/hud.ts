@@ -14,8 +14,8 @@ export interface HudCallbacks {
   onSnapshot(): void;
   /** 図鑑データのバックアップ文字列 */
   onExportBackup(): string;
-  /** 復元 (成功なら null、失敗ならメッセージ) */
-  onImportBackup(text: string): string | null;
+  /** バックアップ文字列を読む。読めなければ null。now/next はいまの記録数と復元後の記録数 */
+  onReadBackup(text: string): { now: number; next: number; apply(): void } | null;
 }
 
 /** 時間ごとの予報 1 コマ (表示用) */
@@ -71,12 +71,13 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
         </div>
         <div class="s-backup">
           <h5>図鑑データのバックアップ</h5>
-          <textarea class="bk-text" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="「コピーする」で書き出し。復元はここに貼り付け"></textarea>
+          <textarea class="bk-text" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="バックアップの文字列" placeholder="復元する文字列をここに貼り付け"></textarea>
           <div class="bk-btns">
             <button class="txt-btn bk-copy">コピーする</button>
             <button class="txt-btn bk-restore">復元する</button>
           </div>
-          <p class="bk-msg" hidden></p>
+          <p class="bk-msg" role="status" hidden></p>
+          <p class="s-note">iPhone では、Safari とホーム画面のアイコンで記録が別々になることがあります。「コピーする」→ もう一方で貼り付けて「復元する」と引き継げます。</p>
         </div>
         <p class="s-note">天気は Open-Meteo、地名は BigDataCloud から取得しています。位置情報はこの端末の外へ保存されません。</p>
       </div>
@@ -124,9 +125,12 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
   $('.bk-restore').addEventListener('click', () => {
     const t = bkText.value.trim();
     if (!t) { bkSay('復元する文字列を貼り付けてください', true); return; }
-    if (!confirm('いまの図鑑データを、貼り付けた内容で置き換えます。よろしいですか？')) return;
-    const err = cb.onImportBackup(t);
-    if (err) bkSay(err, true); else { bkSay('復元しました'); bkText.value = ''; }
+    const bk = cb.onReadBackup(t);
+    if (!bk) { bkSay('読み取れませんでした。コピーした文字列を、最初から最後までそのまま貼り付けてください', true); return; }
+    if (!confirm(`いまの図鑑（${bk.now}件）を、バックアップの図鑑（${bk.next}件）で置き換えます。よろしいですか？`)) return;
+    bk.apply();
+    bkText.value = '';
+    bkSay(`復元しました（${bk.next}件）`);
   });
   $('.s-reset').addEventListener('click', () => { if (confirm('図鑑の記録をすべて消去します。よろしいですか？')) cb.onResetNotebook(); });
 

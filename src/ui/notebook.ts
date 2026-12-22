@@ -66,7 +66,7 @@ export function createNotebook(root: HTMLElement, getSave: () => SaveData, getPr
           <h3>${s.name}<small>${s.where}</small></h3>
           <span class="tier">${s.tier}</span>
           <p class="desc">${s.desc}</p>
-          <div class="stamp"><b>発見</b> ${d.date}<br>${escapeHtml(d.place)} ・ ${d.weather} ${d.temp.toFixed(1)}℃</div>`;
+          <div class="stamp"><b>発見</b> ${escapeHtml(d.date)}<br>${escapeHtml(d.place)} ・ ${escapeHtml(d.weather)} ${d.temp.toFixed(1)}℃</div>`;
       } else {
         txt.innerHTML = `
           <h3>？？？<small>${s.where}</small></h3>
@@ -94,7 +94,7 @@ export function createNotebook(root: HTMLElement, getSave: () => SaveData, getPr
     t.className = 'nb-stxt';
     if (d) {
       t.innerHTML = `<span class="part">${PART_LABEL[part]}</span><b>${escapeHtml(spec)}</b><p>${escapeHtml(note)}</p>
-        <div class="stamp"><b>発見</b> ${d.date}<br>${escapeHtml(d.place)} ・ ${escapeHtml(d.weather)} ${d.temp.toFixed(1)}℃</div>`;
+        <div class="stamp"><b>発見</b> ${escapeHtml(d.date)}<br>${escapeHtml(d.place)} ・ ${escapeHtml(d.weather)} ${d.temp.toFixed(1)}℃</div>`;
     } else {
       t.innerHTML = `<span class="part">${PART_LABEL[part]}</span><b>？？？</b><p class="hint-line">${escapeHtml(p.name)}で窓をのぞくと、会えるかも。</p>`;
     }

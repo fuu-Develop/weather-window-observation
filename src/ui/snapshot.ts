@@ -78,7 +78,7 @@ export function showSnapshot(blob: Blob, info: SnapInfo, onClose: () => void) {
       </div>
     </div>`;
   (wrap.querySelector('.snap-img') as HTMLImageElement).src = url;
-  const close = () => { wrap.remove(); URL.revokeObjectURL(url); document.removeEventListener('keydown', onKey); onClose(); };
+  const close = () => { wrap.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); /* 保存の途中で閉じても失敗しないよう少し待つ */ document.removeEventListener('keydown', onKey); onClose(); };
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });

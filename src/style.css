@@ -61,7 +61,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .h-status { font-size: 11px; color: rgba(246, 234, 210, 0.55); }
 
 /* ── 右上 ── */
-.hud-tr { position: absolute; top: 12px; right: 14px; display: flex; gap: 8px; align-items: center; }
+.hud-tr { position: absolute; top: 12px; right: 14px; display: flex; gap: 8px; align-items: center; z-index: 10; /* 設定の窓が予報カードの下にもぐらないように */ }
 .btn-group { display: flex; align-items: center; gap: 0; }
 .ibtn {
   width: 38px; height: 38px; display: grid; place-items: center; position: relative; cursor: pointer;
@@ -93,6 +93,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .bk-text { width: 100%; box-sizing: border-box; resize: none; font-size: 16px; line-height: 1.3; padding: 5px 6px; color: var(--ink); background: rgba(0, 0, 0, 0.25); border: 1px solid var(--panel-line); border-radius: 3px; font-family: ui-monospace, monospace; word-break: break-all; }
 .bk-btns { display: flex; gap: 6px; margin-top: 6px; }
 .bk-btns .txt-btn { flex: 1; text-align: center; }
+@media (pointer: coarse) { .settings .txt-btn { min-height: 40px; } }
 .bk-msg { margin: 6px 0 0; font-size: 11px; color: #bfe0a8; line-height: 1.4; }
 .bk-msg.bad { color: #ffb4a0; }
 .s-note { font-size: 10px; color: var(--ink-dim); margin: 10px 0 0; line-height: 1.5; }
