@@ -199,7 +199,8 @@ export function requestPersistentStorage() {
 }
 
 /* ───────── バックアップ (書き出し / 復元) ───────── */
-const BACKUP_PREFIX = 'KKM1:';
+// 以前は 'KKM1:' だったが、iPhone が「英字 + コロン」を URL とみなして小文字に変えることがあるため、URL に見えない形にする
+const BACKUP_PREFIX = 'KKM1_';
 const toB64 = (s: string) => { const b = new TextEncoder().encode(s); let t = ''; b.forEach((c) => { t += String.fromCharCode(c); }); return btoa(t); };
 const fromB64 = (s: string) => { const t = atob(s); const b = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i); return new TextDecoder().decode(b); };
 
@@ -226,19 +227,32 @@ function cutJson(s: string): string | null {
 function readB64(s: string): SaveData | null {
   let body = /^[A-Za-z0-9+/]*/.exec(s)![0];
   if (body.length % 4 === 1) body = body.slice(0, -1);
-  try { return parseSave(cutJson(fromB64(body))); } catch { return null; }
+  try { return parseSave(cutJson(fromB64(body + '='.repeat((4 - (body.length % 4)) % 4)))); } catch { return null; }
+}
+/** Base64 の本体を探して読む。先頭の目印には頼らない (本体は必ず '{"' = 'eyJ' で始まる)。二重に貼られていれば後ろを優先 */
+function findB64(s: string): SaveData | null {
+  for (let i = s.lastIndexOf('eyJ'); i >= 0; i = i ? s.lastIndexOf('eyJ', i - 1) : -1) {
+    const d = readB64(s.slice(i));
+    if (d) return d;
+  }
+  return null;
 }
 
 /**
  * バックアップ文字列を読む。形式が違えば null。
- * 改行・空白・見えない文字が混ざったり、前後に文章が付いたり、二重に貼り付けられていても読む。素の JSON も受け付ける
+ * コピーや貼り付けの途中で、先頭の目印が変わる・URL 用の記号になる・改行や見えない文字が混ざる・
+ * 前後に文章が付く・二重に貼られる、といったことがあっても読む。素の JSON も受け付ける
  */
 export function parseBackup(text: string): SaveData | null {
   const clean = text.replace(/[\u200b-\u200f\u2060\ufeff\u00ad]/g, '').trim();
-  const joined = clean.replace(/\s+/g, '');
-  const chunks = joined.split(BACKUP_PREFIX);
-  for (let i = chunks.length - 1; i >= 1; i--) { const d = readB64(chunks[i]); if (d) return d; }
-  return parseSave(cutJson(clean)) ?? parseSave(cutJson(clean.replace(/[\r\n]+/g, ''))) ?? readB64(joined);
+  const plain = [clean];
+  if (/%[0-9a-f]{2}/i.test(clean)) { try { plain.push(decodeURIComponent(clean)); } catch { /* URL 用の記号ではなかった */ } }
+  for (const t of plain) {
+    const d = findB64(t.replace(/\s+/g, '')) ?? findB64(t.replace(/ /g, '+'))   // '+' が空白に化けた場合
+      ?? parseSave(cutJson(t)) ?? parseSave(cutJson(t.replace(/[\r\n]+/g, '')));
+    if (d) return d;
+  }
+  return null;
 }
 
 /**

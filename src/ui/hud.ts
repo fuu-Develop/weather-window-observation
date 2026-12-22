@@ -175,7 +175,7 @@ export function createHud(root: HTMLElement, cb: HudCallbacks) {
   bkRestore.addEventListener('click', () => {
     if (!bkText.value.trim()) { bkSay(restMsg, '復元する文字列を貼り付けてください', true); return; }
     ready = cb.onReadBackup(bkText.value);
-    if (!ready) { bkSay(restMsg, 'データ形式が正しくありません。文字列が途中で切れていないか確かめて、もう一度コピーして貼り付けてください', true); return; }
+    if (!ready) { bkSay(restMsg, `データ形式が正しくありません。もう一度コピーして貼り付けてください（${bkText.value.length}文字・先頭「${bkText.value.trim().slice(0, 10)}」）`, true); return; }
     // confirm() はアプリ内ブラウザなどで出ずに「いいえ」扱いになることがあるので、画面の中でたずねる
     bkSay(restMsg, '');
     $('.bk-ask').textContent = `いまの図鑑（${ready.now}件）を、バックアップの図鑑（${ready.next}件）で置き換えます。よろしいですか？`;
