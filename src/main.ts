@@ -6,7 +6,7 @@ import { hooks as creatureHooks, Creature } from './scene/creatures';
 import { hooks as weatherHooks } from './scene/weatherfx';
 import { DEFAULT_LIVE, buildWorld, classifyWeather, localClock, moonPhase } from './world';
 import { LiveWeather, Place, WEATHER_LABEL, World } from './types';
-import { DEFAULT_COORDS, approxPlace, fetchWeather, getPosition, reverseGeocode } from './api';
+import { DEFAULT_COORDS, approxPlace, distanceKm, fetchWeather, getPosition, reverseGeocode } from './api';
 import { SPECIES, SPECIES_BY_ID } from './data/species';
 import { PREF_BY_CODE, LocalPart, PART_LABEL } from './data/prefectureData';
 import { Discovery, LocalDiscovery, applyBackup, cachedPlaceName, countRecords, exportBackup, loadSave, parseBackup, requestPersistentStorage, resetRecords, syncFromMirror, watchOtherTabs, writeSave } from './storage';
@@ -46,7 +46,7 @@ const hud = createHud(hudRoot, {
   onToggleSound: () => toggleSound(),
   onVolume: (v) => { save.volume = v; audio.setVolume(v); writeSave(save); },
   onOpenNotebook: () => notebook.open(),
-  onRelocate: () => void locate(true),
+  onRelocate: () => void locate('manual'),
   onRefreshWeather: () => void loadWeather(true),
   onSnapshot: () => void takeSnapshot(),
   onToggleUv: (on) => { save.showUv = on; writeSave(save); updateUv(); },
@@ -109,12 +109,13 @@ weatherHooks.onThunder = (d, dist) => audio.thunder(d, dist);
 
 /* ───────── 位置情報・天気 ───────── */
 let weatherBusy = false;
-async function loadWeather(manual = false) {
+async function loadWeather(manual = false): Promise<void> {
   if (weatherBusy) return;
   weatherBusy = true;
   if (manual) hud.setBusy('refresh', true);
+  const at = { lat: place.lat, lon: place.lon };
   try {
-    live = await fetchWeather(place.lat, place.lon);
+    live = await fetchWeather(at.lat, at.lon);
     statusMsg = '';
     if (manual) hud.toast('天気を更新しました');
   } catch (e) {
@@ -127,44 +128,68 @@ async function loadWeather(manual = false) {
     world = calcWorld();
     updateForecast();
   }
+  if (distanceKm(at, place) > 1) return loadWeather();   // 取得中に場所が変わっていたら、新しい場所で取り直す
 }
 
-/** 位置情報 → 逆ジオコーディング (都道府県 + 市区町村) → 天気 */
-async function locate(manual = false) {
+/** これ以上動いていたら、地名を調べられないときに前の地名を使い続けない */
+const FAR_KM = 3;
+let namedAt = { lat: 0, lon: 0 };   // いまの地名を調べた場所
+let lastLocateAt = 0;
+/**
+ * 位置情報 → 逆ジオコーディング (都道府県 + 市区町村) → 天気。
+ * auto は定期更新: 一時的に位置が取れなくても、直前の現在地のまま天気だけ更新する
+ */
+async function locate(mode: 'start' | 'manual' | 'auto' = 'start') {
   if (locating) return;
+  if (preview?.pref) return loadWeather();   // 確認用の都道府県を、現在地で上書きしない
   locating = true;
-  hud.setBusy('relocate', true);
-  const p = await getPosition(manual);
+  lastLocateAt = Date.now();
+  if (mode !== 'auto') hud.setBusy('relocate', true);
+  try { await updatePlace(mode); }
+  finally { locating = false; hud.setBusy('relocate', false); updateSettingsInfo(); }
+}
+async function updatePlace(mode: 'start' | 'manual' | 'auto') {
+  const manual = mode === 'manual';
+  let asking = getPosition(mode !== 'start');
+  // 端末から返事が来ないままでも、定期更新は止めない
+  if (mode === 'auto') asking = Promise.race([asking, new Promise<Place>((res) => setTimeout(() => res({ ...place, source: 'default', error: 'timeout' }), 12000))]);
+  const p = await asking;
   located = true;
   if (p.source === 'geolocation') {
-    place = p;
+    const prev = place;
+    const known = prev.source === 'geolocation' && !!(prev.prefName || prev.city || prev.country);
+    // 地名は、新しい地名が分かるまで前のものを出しておく (ちらつき防止)
+    place = known ? { ...prev, lat: p.lat, lon: p.lon } : p;
     save.lastGeo = { lat: p.lat, lon: p.lon }; writeSave(save);
     statusMsg = '';
     const wxP = loadWeather();
     try {
+      // 約 1km の区画ごとに覚えているので、動いていなければ通信しない。区画が変われば調べ直す
       const n = await reverseGeocode(p.lat, p.lon);
       place = { ...place, ...n };
+      namedAt = { lat: p.lat, lon: p.lon };
     } catch (e) {
       console.warn('reverse geocode failed', e);
-      place = { ...place, ...approxPlace(p.lat, p.lon) };
+      if (!known || distanceKm(namedAt, p) > FAR_KM) { place = { ...place, ...approxPlace(p.lat, p.lon) }; namedAt = { lat: p.lat, lon: p.lon }; }
     }
     await wxP;
     if (manual) hud.toast(`現在地を更新しました（${place.prefName} ${place.city}`.trim() + '）');
+  } else if (place.source === 'geolocation') {
+    // 一時的に取れない (トンネル・圏外など): 直前の現在地のまま続ける
+    if (manual) hud.toast('位置情報を取得できませんでした（直前の現在地のまま表示しています）');
+    await loadWeather();
   } else {
     // 失敗: 前回の現在地があればそれを、なければ横浜の空を借りる (ご当地要素は出さない)
     if (save.lastGeo) {
       const g = save.lastGeo;
       const n = cachedPlaceName(g.lat, g.lon) ?? approxPlace(g.lat, g.lon);
       place = { ...n, lat: g.lat, lon: g.lon, source: 'cache', error: p.error };
-    } else place = p;
+    } else place = { ...p, lat: DEFAULT_COORDS.lat, lon: DEFAULT_COORDS.lon };
     statusMsg = p.error === 'denied' ? '位置情報がオフです。許可すると、いまいる場所の空になります'
       : '位置情報を取得できませんでした。もう一度お試しください';
     if (manual && p.error === 'denied') hud.toast('ブラウザのアドレスバーの鍵アイコンから、位置情報を許可してください');
     await loadWeather();
   }
-  locating = false;
-  hud.setBusy('relocate', false);
-  updateSettingsInfo();
 }
 const hhmm = (m: number) => `${pad2(Math.floor(m / 60) % 24)}:${pad2(Math.round(m % 60))}`;
 function placeText() {
@@ -227,7 +252,7 @@ function updateSettingsInfo() {
   hud.setSettings({
     place: placeText(),
     coord: `${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}`,
-    wx: t ? `${pad2(t.getHours())}:${pad2(t.getMinutes())} 更新 (15〜30分ごと)` : 'オフライン(仮の天気)',
+    wx: t ? `${pad2(t.getHours())}:${pad2(t.getMinutes())} 更新 (10分ごと)` : 'オフライン(仮の天気)',
     sun: `${hhmm(live.sunrise)} / ${hhmm(live.sunset)}`,
   });
 }
@@ -238,13 +263,32 @@ if (preview?.pref) {
   located = true;
   void loadWeather();
 } else void locate();
-// 天気は 15〜30 分おき (ゆらぎ付き) に自動更新
-const scheduleWeather = () => setTimeout(() => { void loadWeather(); scheduleWeather(); }, (15 + Math.random() * 15) * 60 * 1000);
-scheduleWeather();
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && Date.now() - live.fetchedAt > 15 * 60 * 1000) void loadWeather();
-});
-window.addEventListener('online', () => void loadWeather());
+
+/* ───────── 定期更新: 10 分おきに 現在地 → 天気 ───────── */
+const REFRESH_MS = 10 * 60 * 1000;
+let refreshTimer = 0;
+async function refresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = window.setTimeout(() => void refresh(), REFRESH_MS);
+  // 画面が見えていない間は天気だけ (位置は、画面に戻ったときに取り直す)
+  if (document.hidden) return loadWeather();
+  lastLocateAt = Date.now();
+  if (locating || !(await mayLocate())) return loadWeather();
+  return locate('auto');
+}
+/** 許可されていない人に、10 分おきに許可を求める画面を出さない */
+async function mayLocate() {
+  if (place.source === 'geolocation' || place.error !== 'denied') return true;
+  try { return (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch { return false; }
+}
+refreshTimer = window.setTimeout(() => void refresh(), REFRESH_MS);
+/** スリープ解除・アプリの切り替えなどで画面に戻ったとき、前回から 10 分以上たっていればすぐ更新する */
+const refreshIfOld = () => {
+  if (!document.hidden && Date.now() - Math.min(live.fetchedAt, preview?.pref ? Infinity : lastLocateAt) >= REFRESH_MS) void refresh();
+};
+document.addEventListener('visibilitychange', refreshIfOld);
+window.addEventListener('pageshow', (e) => { if (e.persisted) refreshIfOld(); });
+window.addEventListener('online', () => void refresh());
 
 /* ───────── 描画サイズ (ドットの形を保ったまま画面いっぱいに) ───────── */
 const blit = createBlitter();

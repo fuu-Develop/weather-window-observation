@@ -96,7 +96,14 @@ export function approxPlace(lat: number, lon: number): GeoName {
   return { city: '', prefName: p ? p.name : '', prefCode: p ? p.code : null, country: p ? '日本' : '' };
 }
 
-/** 位置情報の取得。拒否/失敗時は理由つきで横浜の座標にフォールバック (ご当地要素なし) */
+/** 2 地点のおおよその距離 (km) */
+export function distanceKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const rad = Math.PI / 180;
+  const x = (b.lon - a.lon) * rad * Math.cos(((a.lat + b.lat) / 2) * rad), y = (b.lat - a.lat) * rad;
+  return Math.hypot(x, y) * 6371;
+}
+
+/** 位置情報の取得。拒否/失敗時は理由つきで横浜の座標にフォールバック (ご当地要素なし)。fresh なら端末に残っている古い位置を使わない */
 export function getPosition(fresh = false): Promise<Place> {
   const fallback = (error: Place['error']): Place => ({
     city: '', prefName: '', prefCode: null, country: '', lat: DEFAULT_COORDS.lat, lon: DEFAULT_COORDS.lon, source: 'default', error,
@@ -106,7 +113,7 @@ export function getPosition(fresh = false): Promise<Place> {
     navigator.geolocation.getCurrentPosition(
       (p) => resolve({ city: '', prefName: '', prefCode: null, country: '', lat: p.coords.latitude, lon: p.coords.longitude, source: 'geolocation' }),
       (e) => resolve(fallback(e.code === 1 ? 'denied' : e.code === 3 ? 'timeout' : 'unavailable')),
-      { enableHighAccuracy: false, timeout: 12000, maximumAge: fresh ? 0 : 10 * 60 * 1000 },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: fresh ? 0 : 60 * 1000 },
     );
   });
 }
